@@ -6,7 +6,7 @@ import { LockinMascot, ScallopBurst } from './LockinMascot';
 const FAQS = [
   {
     q: 'How does the AI Video Watcher actually work?',
-    a: 'Paste any YouTube URL, upload a short lecture clip (up to 20 MB), or paste a transcript. Gemini 2.5 Flash inspects visual slides, code on screen, whiteboard equations, and spoken explanation, then imports timestamped key moments and candidate FSRS recall cards directly into your topic folder.',
+    a: 'Paste any YouTube URL, upload a short lecture clip (up to 20 MB), or paste a transcript. Gemini 3.8 Flash inspects visual slides, code on screen, whiteboard equations, and spoken explanation, then imports timestamped key moments and candidate FSRS recall cards directly into your topic folder.',
   },
   {
     q: 'Does LOCKIN overwrite my own notes when AI verifies them?',

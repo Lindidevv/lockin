@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { FormulaOrCode, KeyMoment, QuizQuestion } from '../shared/types';
 import { randomId } from './crypto';
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+export const GEMINI_MODEL = 'gemini-3.8-flash';
+const GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash';
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
 
 export function extractYouTubeVideoId(url: string): string | null {
@@ -139,7 +140,6 @@ async function callGeminiJson(
   parts: Array<Record<string, unknown>>,
   opts?: { mediaResolution?: 'MEDIA_RESOLUTION_LOW' | 'MEDIA_RESOLUTION_MEDIUM'; temperature?: number },
 ): Promise<unknown> {
-  const endpoint = `${GEMINI_BASE}/v1beta/models/${GEMINI_MODEL}:generateContent`;
   const generationConfig: Record<string, unknown> = {
     responseMimeType: 'application/json',
     temperature: opts?.temperature ?? 0.25,
@@ -148,31 +148,47 @@ async function callGeminiJson(
     generationConfig.mediaResolution = opts.mediaResolution;
   }
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
+  const body = JSON.stringify({
+    systemInstruction: {
+      parts: [{ text: systemInstruction }],
     },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: systemInstruction }],
-      },
-      contents: [{ role: 'user', parts }],
-      generationConfig,
-    }),
+    contents: [{ role: 'user', parts }],
+    generationConfig,
   });
 
-  if (!res.ok) {
-    throw new Error(`Gemini API request failed (HTTP ${res.status}). Check your key or try again.`);
+  const modelsToTry = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL];
+  let lastStatus = 500;
+
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const modelName = modelsToTry[i];
+    const endpoint = `${GEMINI_BASE}/v1beta/models/${modelName}:generateContent`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body,
+    });
+
+    if (res.ok) {
+      const payload = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const text = payload.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+      if (!text) throw new Error('Gemini returned an empty response');
+      return JSON.parse(extractJsonText(text));
+    }
+
+    lastStatus = res.status;
+    // Only fall back to 2.5 Flash if 3.8 Flash isn't enabled on the caller's API key
+    if (i === 0 && (res.status === 404 || res.status === 403)) {
+      continue;
+    }
+    break;
   }
 
-  const payload = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const text = payload.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
-  if (!text) throw new Error('Gemini returned an empty response');
-  return JSON.parse(extractJsonText(text));
+  throw new Error(`Gemini API request failed (HTTP ${lastStatus}). Check your key or try again.`);
 }
 
 async function uploadToGeminiFileApi(

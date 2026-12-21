@@ -666,7 +666,7 @@ export function FolderDetailPage() {
                   AI Video Watcher (Visual Frames + Transcript)
                 </h2>
                 <p className="text-xs text-[var(--ink-muted)]">
-                  Paste any public YouTube lecture or upload a clip. Gemini 2.5 Flash watches the
+                  Paste any public YouTube lecture or upload a clip. Gemini 3.8 Flash watches the
                   diagrams, code, and speech, then imports key moments + recall cards directly into
                   this folder.
                 </p>

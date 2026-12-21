@@ -721,7 +721,7 @@ export function createApp() {
             title: analysis.title,
             channelName: analysis.channelName,
             durationSec: null,
-            model: 'gemini-2.5-flash',
+            model: 'gemini-3.8-flash',
             summaryMd: analysis.summaryMd,
             aiReferenceMd: analysis.aiReferenceMd,
             keyMomentsJson: JSON.stringify(analysis.keyMoments),

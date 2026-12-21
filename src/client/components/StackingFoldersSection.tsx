@@ -122,7 +122,7 @@ function FolderLiveDemo({ kind }: { kind: FolderFeature['demo'] }) {
         <div className="flex items-center justify-between gap-2 mb-3">
           <span className="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-md bg-[var(--ink)] text-[var(--lime)]">
             <Film size={12} />
-            Gemini 2.5 Flash · Watching
+            Gemini 3.8 Flash · Watching
           </span>
           <span className="font-mono text-xs text-[var(--ink-muted)]">42:10 lecture</span>
         </div>
