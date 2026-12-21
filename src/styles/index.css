@@ -1,0 +1,505 @@
+@import './tokens.css';
+@import 'tailwindcss';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  overflow-x: clip;
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+  min-width: 0;
+}
+
+.font-script {
+  font-family: var(--font-script);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+/* Hallmark Floor #6: Instant :focus-visible on every interactive control */
+:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2.5px solid var(--vermilion);
+  outline-offset: 2px;
+  transition: none;
+}
+
+/* Editorial Dot-Grid Paper Background */
+.bg-dot-grid {
+  background-color: var(--paper-pure);
+  background-image: radial-gradient(var(--dot-color) 1.2px, transparent 1.2px);
+  background-size: 20px 20px;
+}
+
+.bg-dot-paper {
+  background-color: var(--paper);
+  background-image: radial-gradient(var(--dot-color) 1.2px, transparent 1.2px);
+  background-size: 20px 20px;
+}
+
+/* Scalloped Cloud / Ticket Seams (Krackerz kinetic language) */
+.scallop-top-white {
+  position: relative;
+}
+
+.scallop-top-white::before {
+  content: '';
+  position: absolute;
+  top: -20px;
+  left: 0;
+  right: 0;
+  height: 20px;
+  background-image: radial-gradient(circle at 20px 20px, var(--paper-pure) 20px, transparent 20.5px);
+  background-size: 40px 20px;
+  background-repeat: repeat-x;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.scallop-top-paper {
+  position: relative;
+}
+
+.scallop-top-paper::before {
+  content: '';
+  position: absolute;
+  top: -20px;
+  left: 0;
+  right: 0;
+  height: 20px;
+  background-image: radial-gradient(circle at 20px 20px, var(--paper) 20px, transparent 20.5px);
+  background-size: 40px 20px;
+  background-repeat: repeat-x;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.scallop-bottom-white {
+  position: relative;
+}
+
+.scallop-bottom-white::after {
+  content: '';
+  position: absolute;
+  bottom: -20px;
+  left: 0;
+  right: 0;
+  height: 20px;
+  background-image: radial-gradient(circle at 20px 0px, var(--paper-pure) 20px, transparent 20.5px);
+  background-size: 40px 20px;
+  background-repeat: repeat-x;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Physical Folder-Tab Card */
+.folder-tab-shell {
+  position: relative;
+  padding-top: 32px;
+}
+
+.folder-tab-ear {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 14px 14px 0 0;
+  border: 1.5px solid var(--border-ink);
+  border-bottom: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  background-color: var(--paper-elevated);
+  color: var(--ink);
+  z-index: 2;
+}
+
+.folder-tab-body {
+  position: relative;
+  border-radius: 0 var(--radius-xl) var(--radius-xl) var(--radius-xl);
+  border: 1.5px solid var(--border-ink);
+  background-color: var(--paper-elevated);
+  box-shadow: var(--shadow-hard);
+  z-index: 1;
+}
+
+/* Krackerz-Inspired Signature Double-Framed CTA Button */
+.btn-kinetic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 12px 8px 20px;
+  border-radius: 14px;
+  border: 2px solid var(--border-ink);
+  background-color: var(--lime);
+  color: var(--lime-ink);
+  font-family: var(--font-display);
+  font-size: 14px;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 0 0 3px var(--paper-pure), var(--shadow-hard);
+  transition: transform var(--dur-press) var(--ease-out),
+    box-shadow var(--dur-press) var(--ease-out);
+}
+
+.btn-kinetic:active {
+  transform: translate(2px, 2px) scale(0.98);
+  box-shadow: 0 0 0 3px var(--paper-pure), 1px 1px 0px var(--border-ink);
+}
+
+.btn-kinetic .kinetic-burst {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  transition: transform 240ms var(--ease-out);
+}
+
+/* Tactile Pressable Buttons */
+.btn-lime {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-ink);
+  background-color: var(--lime);
+  color: var(--lime-ink);
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+  box-shadow: var(--shadow-hard);
+  transition: transform var(--dur-press) var(--ease-out),
+    box-shadow var(--dur-press) var(--ease-out),
+    background-color var(--dur-press) ease;
+}
+
+.btn-lime:active {
+  transform: translate(2px, 2px) scale(0.98);
+  box-shadow: 1px 1px 0px var(--border-ink);
+}
+
+.btn-ink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-ink);
+  background-color: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  transition: transform var(--dur-press) var(--ease-out), opacity var(--dur-press) ease;
+}
+
+.btn-ink:active {
+  transform: scale(0.97);
+}
+
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-soft);
+  background-color: var(--paper-elevated);
+  color: var(--ink);
+  font-weight: 500;
+  font-size: 14px;
+  cursor: pointer;
+  transition: transform var(--dur-press) var(--ease-out),
+    border-color var(--dur-press) ease,
+    background-color var(--dur-press) ease;
+}
+
+.btn-ghost:active {
+  transform: scale(0.98);
+}
+
+.btn-vermilion {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-ink);
+  background-color: var(--vermilion);
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+  box-shadow: var(--shadow-hard);
+  transition: transform var(--dur-press) var(--ease-out),
+    box-shadow var(--dur-press) var(--ease-out);
+}
+
+.btn-vermilion:active {
+  transform: translate(2px, 2px) scale(0.98);
+  box-shadow: 1px 1px 0px var(--border-ink);
+}
+
+/* Tilted Die-Cut Sticker Blocks (White Sticker Outline + Physical Drop Shadow) */
+.sticker-lime {
+  display: inline-block;
+  padding: 4px 16px;
+  border-radius: 14px;
+  background-color: var(--ink);
+  color: var(--lime);
+  border: 4px solid var(--paper-pure);
+  transform: rotate(-2.5deg);
+  box-shadow: var(--shadow-sticker);
+  transition: transform var(--dur-ui) var(--ease-out);
+}
+
+.sticker-vermilion {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 16px;
+  border-radius: var(--radius-pill);
+  background-color: var(--vermilion);
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 13px;
+  border: 2px solid var(--paper-pure);
+  box-shadow: var(--shadow-card);
+  transform: rotate(-1.5deg);
+}
+
+.die-cut-sticker {
+  filter: var(--drop-sticker);
+  user-select: none;
+  touch-action: none;
+}
+
+.seal-shadow {
+  filter: var(--drop-seal);
+}
+
+/* Pointer-gated hover motion (Emil /animate Rule #7) */
+@media (hover: hover) and (pointer: fine) {
+  .btn-kinetic:hover {
+    transform: translate(-2px, -2px);
+    box-shadow: 0 0 0 3px var(--paper-pure), 5px 5px 0px var(--border-ink);
+  }
+  .btn-kinetic:hover .kinetic-burst {
+    transform: rotate(22deg) scale(1.14);
+  }
+  .btn-lime:hover {
+    transform: translate(-1px, -1px);
+    box-shadow: 4px 4px 0px var(--border-ink);
+  }
+  .btn-vermilion:hover {
+    transform: translate(-1px, -1px);
+    box-shadow: 4px 4px 0px var(--border-ink);
+  }
+  .btn-ghost:hover {
+    border-color: var(--border-ink);
+    background-color: var(--sand);
+  }
+  .sticker-lime:hover {
+    transform: rotate(0deg) scale(1.04);
+  }
+  .card-hover-lift {
+    transition: transform var(--dur-ui) var(--ease-out),
+      box-shadow var(--dur-ui) var(--ease-out);
+  }
+  .card-hover-lift:hover {
+    transform: translateY(-4px);
+    box-shadow: var(--shadow-hard-lg);
+  }
+}
+
+/* Kinetic Keyframes (Strictly GPU Transform + Opacity) */
+@keyframes curtainSplitTop {
+  0% {
+    transform: translateY(0%);
+  }
+  100% {
+    transform: translateY(-104%);
+  }
+}
+
+@keyframes curtainSplitBottom {
+  0% {
+    transform: translateY(0%);
+  }
+  100% {
+    transform: translateY(104%);
+  }
+}
+
+@keyframes stampSlam {
+  0% {
+    opacity: 0;
+    transform: scale(1.42) rotate(-11deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(0.95) rotate(-3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-4deg);
+  }
+}
+
+@keyframes floatGentle {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-8px) rotate(2deg);
+  }
+}
+
+@keyframes slowSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes marqueeScroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes scanBeam {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.animate-stamp-slam {
+  animation: stampSlam 280ms var(--ease-out) forwards;
+}
+
+.animate-float-gentle {
+  animation: floatGentle 4.2s ease-in-out infinite;
+}
+
+.animate-slow-spin {
+  animation: slowSpin 16s linear infinite;
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marqueeScroll 28s linear infinite;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .animate-marquee:hover {
+    animation-play-state: paused;
+  }
+}
+
+/* Markdown Prose Styling */
+.prose-lockin h1,
+.prose-lockin h2,
+.prose-lockin h3 {
+  font-family: var(--font-sans);
+  font-weight: 700;
+  margin-top: 1.1em;
+  margin-bottom: 0.45em;
+  line-height: 1.3;
+}
+.prose-lockin h2 {
+  font-size: 1.05rem;
+}
+.prose-lockin p {
+  margin: 0.5em 0;
+}
+.prose-lockin ul,
+.prose-lockin ol {
+  margin: 0.5em 0;
+  padding-left: 1.35rem;
+}
+.prose-lockin li {
+  margin: 0.25em 0;
+}
+.prose-lockin code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background-color: var(--sand);
+  padding: 4px 8px;
+  border-radius: 5px;
+}
+.prose-lockin pre {
+  background-color: var(--code-bg);
+  color: var(--code-fg);
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  overflow-x: auto;
+  margin: 0.75em 0;
+}
+.prose-lockin pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+/* Reduced Motion Fallback (Hallmark Floor #7 + /animate Rule #7) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .sticker-lime,
+  .sticker-vermilion {
+    transform: none;
+  }
+}

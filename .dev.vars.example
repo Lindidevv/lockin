@@ -1,0 +1,9 @@
+# Copy to .dev.vars for local wrangler dev (never commit .dev.vars)
+GOOGLE_API_KEY=your-gemini-api-key
+AUTH_SECRET=replace-with-32-plus-random-chars
+BYOK_MASTER_KEY=replace-with-32-byte-base64-or-hex-secret
+ADMIN_EMAILS=lind@example.com
+TURNSTILE_SECRET_KEY=
+TURNSTILE_SITE_KEY=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=

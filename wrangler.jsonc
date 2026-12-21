@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lockin",
+  "pages_build_output_dir": "./dist/client",
+  "compatibility_date": "2025-05-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "lockin-db",
+      "database_id": "20280d7b-10cf-4d73-91a2-61206d4e752b",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "APP_NAME": "LOCKIN"
+  }
+}

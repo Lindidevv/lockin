@@ -1,0 +1,100 @@
+/* Hallmark v2.0.0 · genre: playful-editorial · theme: custom (Krackerz-kinetic × original LOCKIN Memory Lab) · signature: sticky stacking folder-tabs + scroll-scrubbed hero fan + draggable memory sticker desk + live Ebbinghaus decay wave */
+/* Critique: Warm paper canvas + pitch ink + deep oxblood + acid lime/vermilion/electric-cobalt semantic layers; all motion GPU-composited with spring physics & reduced-motion guard; 0ms drill keyboard cadence. */
+
+:root {
+  /* Core Surfaces */
+  --paper: #f7f6f0;
+  --paper-elevated: #fdfcf8;
+  --paper-pure: #ffffff;
+  --sand: #edebe1;
+  --sand-deep: #dfdcca;
+  --ink: #141414;
+  --ink-muted: #525049;
+  --ink-subtle: #76736a;
+  --border-ink: #141414;
+  --border-soft: rgba(20, 20, 20, 0.14);
+  --dot-color: rgba(20, 20, 20, 0.14);
+  --code-bg: #141518;
+  --code-fg: #f4f3ec;
+  --on-accent: #faf9f4;
+
+  /* Expressive Poster & Semantic Accents */
+  --lime: #c8ff2e;
+  --lime-ink: #141414;
+  --vermilion: #cf2806;
+  --vermilion-bright: #e63612;
+  --vermilion-deep: #8c1a08;
+  --vermilion-soft: #fff0ec;
+  --oxblood: #4f0d16;
+  --oxblood-deep: #36080f;
+  --cobalt: #1d4ed8;
+  --cobalt-deep: #13328f;
+  --cobalt-soft: #eef4ff;
+  --emerald: #15803d;
+  --emerald-soft: #ecfdf3;
+  --amber: #b45309;
+  --slate-deck: #d4d6dc;
+  --slate-deck-deep: #b8bcc7;
+
+  /* Domain Folder Tab Colors */
+  --folder-cs: #cf2806;
+  --folder-ai: #1d4ed8;
+  --folder-tech: #141414;
+  --folder-trading: #15803d;
+  --folder-economy: #b45309;
+  --folder-other: #52525b;
+
+  /* Typography */
+  --font-display: 'Archivo Black', Impact, 'Arial Black', sans-serif;
+  --font-script: 'Yellowtail', 'Brush Script MT', cursive;
+  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-2xl: 32px;
+  --radius-pill: 999px;
+
+  /* Physical Layered Shadows */
+  --shadow-card: 0 2px 4px rgba(20, 20, 20, 0.06), 0 10px 22px -6px rgba(20, 20, 20, 0.14);
+  --shadow-lift: 0 4px 10px rgba(20, 20, 20, 0.1), 0 20px 36px -10px rgba(20, 20, 20, 0.22);
+  --shadow-sticker: 0 10px 22px -6px rgba(20, 20, 20, 0.3);
+  --shadow-hard: 3px 3px 0px #141414;
+  --shadow-hard-lg: 5px 5px 0px #141414;
+  --shadow-pill-nav: 0 4px 20px -4px rgba(20, 20, 20, 0.14);
+  --shadow-ear: 0 -4px 14px rgba(20, 20, 20, 0.08);
+  --drop-sticker: drop-shadow(0 8px 14px rgba(20, 20, 20, 0.24));
+  --drop-seal: drop-shadow(0 14px 24px rgba(0, 0, 0, 0.34));
+
+  /* Motion Tokens (Emil Kowalski /animate curves) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-press: 120ms;
+  --dur-ui: 200ms;
+  --dur-modal: 280ms;
+}
+
+/* Optional Studio Dark Mode for late-night studying inside /app */
+[data-theme='studio'] {
+  --paper: #101114;
+  --paper-elevated: #17191e;
+  --paper-pure: #1c1f26;
+  --sand: #1c1f26;
+  --sand-deep: #262a33;
+  --ink: #f4f3ec;
+  --ink-muted: #b0aea4;
+  --ink-subtle: #838179;
+  --border-ink: #3a3e49;
+  --border-soft: rgba(244, 243, 236, 0.12);
+  --dot-color: rgba(244, 243, 236, 0.08);
+  --vermilion-soft: rgba(248, 51, 11, 0.16);
+  --cobalt-soft: rgba(59, 130, 246, 0.16);
+  --emerald-soft: rgba(21, 128, 61, 0.18);
+  --shadow-card: 0 2px 4px rgba(0, 0, 0, 0.35), 0 10px 22px -6px rgba(0, 0, 0, 0.5);
+  --shadow-hard: 3px 3px 0px #050506;
+  --shadow-hard-lg: 5px 5px 0px #050506;
+}

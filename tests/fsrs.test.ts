@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeFolderDecayStats,
+  computeRetrievabilityPct,
+  initialFsrsState,
+  LEECH_LAPSES_THRESHOLD,
+  mapQuizScoreToRating,
+  scheduleCardReview,
+} from '../src/server/fsrs';
+
+const DAY_MS = 86_400_000;
+
+describe('FSRS-5 forgetting curve & decay radar', () => {
+  it('progresses intervals cleanly on Good reviews and decays over elapsed days', () => {
+    const t0 = Date.UTC(2026, 5, 1);
+    const blank = initialFsrsState(t0);
+    const r1 = scheduleCardReview(blank, 3, t0);
+    expect(r1.reps).toBe(1);
+    expect(r1.stability).toBeGreaterThan(0);
+
+    const immediatelyAfter = computeRetrievabilityPct(r1, t0);
+    const twoWeeksLater = computeRetrievabilityPct(r1, t0 + 14 * DAY_MS);
+    expect(immediatelyAfter).toBe(100);
+    expect(twoWeeksLater).toBeLessThan(immediatelyAfter);
+  });
+
+  it('flags auto-decay alert when folder mean retrievability falls below threshold', () => {
+    const t0 = Date.UTC(2026, 5, 1);
+    const reviewed = scheduleCardReview(initialFsrsState(t0), 3, t0);
+    const later = t0 + 30 * DAY_MS;
+
+    const stats = computeFolderDecayStats([reviewed], t0, 0.75, later);
+    expect(stats.meanRetrievability).toBeLessThan(75);
+    expect(stats.decayAlert).toBe(true);
+    expect(stats.dueCards).toBe(1);
+    expect(stats.daysSinceReview).toBe(30);
+  });
+
+  it('marks a card as a leech after hitting the lapse threshold', () => {
+    let now = Date.UTC(2026, 5, 1);
+    // Graduate card into Review state (FSRS-5 increments lapses when a Review card is forgotten)
+    let card = scheduleCardReview(initialFsrsState(now), 4, now);
+    let isLeech = false;
+
+    for (let i = 0; i < LEECH_LAPSES_THRESHOLD; i++) {
+      now += 2 * DAY_MS;
+      const lapsed = scheduleCardReview(card, 1, now); // Forget Review card -> lapse++
+      isLeech = lapsed.isLeech;
+      now += DAY_MS;
+      card = scheduleCardReview(lapsed, 4, now); // Re-graduate to Review
+    }
+    expect(card.lapses).toBeGreaterThanOrEqual(LEECH_LAPSES_THRESHOLD);
+    expect(isLeech).toBe(true);
+  });
+
+  it('maps quiz accuracy scores to FSRS ratings cleanly', () => {
+    expect(mapQuizScoreToRating(30)).toBe(1);
+    expect(mapQuizScoreToRating(68)).toBe(2);
+    expect(mapQuizScoreToRating(85)).toBe(3);
+    expect(mapQuizScoreToRating(96)).toBe(4);
+  });
+});
