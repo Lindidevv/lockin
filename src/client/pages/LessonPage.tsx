@@ -15,6 +15,9 @@ import { PathLesson, type Piece } from '../components/PathLesson';
 import { MoreWays } from '../components/MoreWays';
 import { Reveal } from '../components/Reveal';
 import { useCortex } from '../cortex/stage';
+import { CheckedBy } from '../components/CheckedBy';
+import { Making } from '../components/Making';
+import { SpeakButton } from '../components/SpeakButton';
 import { api, ApiError, type RecallGrade } from '../lib/api';
 import { useMake } from '../lib/use-make';
 
@@ -71,9 +74,13 @@ export function LessonPage() {
 }
 
 function OnePiece({ found, sample = false, step }: { found: Piece; sample?: boolean; step?: Step }) {
-  if (found.lesson) return <Lesson lesson={found.lesson} step={step} />;
-  if (found.game) return <Game game={found.game} sample={sample} step={step} />;
-  return found.anatomy ? <Anatomy anatomy={found.anatomy} sample={sample} step={step} /> : null;
+  const made = found.lesson ?? found.game ?? found.anatomy;
+  return (
+    <>
+      {found.lesson ? <Lesson lesson={found.lesson} step={step} /> : found.game ? <Game game={found.game} sample={sample} step={step} /> : found.anatomy && <Anatomy anatomy={found.anatomy} sample={sample} step={step} />}
+      <CheckedBy checked={made?.checked} />
+    </>
+  );
 }
 
 function Title({ children, step }: { children: string; step?: Step }) {
@@ -106,6 +113,7 @@ function Lesson({ lesson, step }: { lesson: LessonDTO; step?: Step }) {
   const [guess, setGuess] = useState('');
   const [opened, setOpened] = useState(false);
   const [answer, setAnswer] = useState('');
+  const [speaking, setSpeaking] = useState(false);
   const [grading, setGrading] = useState(false);
   const [grade, setGrade] = useState<RecallGrade | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -120,7 +128,7 @@ function Lesson({ lesson, step }: { lesson: LessonDTO; step?: Step }) {
     setError(null);
     try {
       const r = await api.explainLesson(lesson.id, answer.trim());
-      setFirst((f) => (grade && f === null ? grade.score : f));
+      setFirst((f) => (grade && !grade.unchecked && f === null ? grade.score : f));
       setGrade(r.grade);
       cortex.fire(r.grade.score / 100);
     } catch (err) {
@@ -189,9 +197,11 @@ function Lesson({ lesson, step }: { lesson: LessonDTO; step?: Step }) {
               Your explanation
             </label>
             <textarea id="explain" rows={6} maxLength={8000} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="In your own words…" />
-            <button type="button" className="btn-lime" disabled={!answer.trim() || grading} onClick={() => void check()}>
-              {grading ? 'Checking…' : grade ? 'Check again' : 'Check my explanation'}
+            <SpeakButton onText={setAnswer} onBusy={setSpeaking} max={8000} disabled={grading} />
+            <button type="button" className="btn-lime" disabled={!answer.trim() || grading || speaking} onClick={() => void check()}>
+              {speaking ? 'Finish speaking first' : grading ? 'Checking…' : grade ? 'Check again' : 'Check my explanation'}
             </button>
+            {grading && <Making work="grade" label="Reading your explanation." />}
             {error && (
               <p role="alert" className="mind-error">
                 {error}

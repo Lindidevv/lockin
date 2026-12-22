@@ -1,10 +1,11 @@
-import { and, eq, exists, gte, inArray, lt, notExists, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, gte, inArray, isNotNull, lt, notExists, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { repo } from '../db/repo';
-import { cards, folders, lessons, notes, reviewLogs } from '../db/schema';
+import { cards, folders, lessons, notes, reviewLogs, users } from '../db/schema';
 import { withoutFrontmatter } from '../shared/learn';
-import { pickToday, readVariants, SESSION_SIZE, toItems, type Picked, type Recallable, type TodayPlan, type Variants } from '../shared/today';
+import { isRested, pickToday, readVariants, SESSION_SIZE, toItems, type Picked, type Recallable, type TodayPlan, type Variants } from '../shared/today';
 import type { CardDTO, SafeUser } from '../shared/types';
+import { weakSpots, type WeakCard } from '../shared/weak';
 import { extractYouTubeVideoId, type gradeRecallAnswer } from './gemini';
 import type { Ctx, LearnApp } from './learn-routes';
 import { readyFrames, wantFrames, type PathDeps } from './path-routes';
@@ -17,7 +18,16 @@ interface Deps extends Pick<PathDeps, 'requireUser' | 'withAi'> {
 type Ready = Recallable & { variants: Variants; written: boolean };
 
 const DAY_MS = 86_400_000;
+const readMissed = (json: string): string[] => {
+  try {
+    return MissedPoints.parse(JSON.parse(json)) ?? [];
+  } catch {
+    return [];
+  }
+};
 const NOTE = 'note:';
+/** What an answer left out, as the AI listed it. */
+export const MissedPoints = z.array(z.string().transform((s) => s.trim().slice(0, 200))).transform((l) => l.filter(Boolean).slice(0, 6)).optional();
 const Grade = z.object({ id: z.string().min(1).max(100), format: z.enum(['teach', 'picture']), answer: z.string().trim().min(1).max(8000) });
 const Review = z.object({
   id: z.string().min(1).max(100),
@@ -25,6 +35,8 @@ const Review = z.object({
   userAnswerText: z.string().max(8000).transform((s) => s.slice(0, 4000)).optional(),
   aiScore: z.number().int().min(0).max(100).optional(),
   aiFeedback: z.string().max(4000).transform((s) => s.slice(0, 1000)).optional(),
+  missed: MissedPoints,
+  submission: z.string().max(64).optional(),
   durationMs: z.number().int().min(0).transform((ms) => Math.min(ms, 600_000)).optional(),
 });
 
@@ -34,6 +46,8 @@ function variantsOf(card: CardDTO): Variants {
   const videoId = card.sourceUrl ? extractYouTubeVideoId(card.sourceUrl) : null;
   return v.picture || !videoId || card.sourceTimestampSec === null ? v : { ...v, picture: { videoId, second: Math.max(0, Math.round(card.sourceTimestampSec)), shows: '' } };
 }
+
+const asReady = (card: CardDTO): Ready => ({ ...card, folderName: card.folderName ?? '', variants: variantsOf(card), written: Boolean(card.variantsJson) });
 
 const teachFront = (title: string) => `Explain "${title}" as if you were teaching it to a friend.`;
 const teachBack = (md: string) => withoutFrontmatter(md).split('\n\n## In my own words')[0].slice(0, 2400);
@@ -78,22 +92,34 @@ async function untested(db: AppDatabase, userId: string, now: number): Promise<R
   }));
 }
 
+/** How many cards are looked through for one day. */
+const MOST = 400;
+
 export function registerTodayRoutes(app: LearnApp, { requireUser, withAi, check }: Deps) {
   /** What is left of today's session, or a whole new one when they asked to keep going. */
-  const roomLeft = async (c: Ctx, userId: string, now: number) => (c.req.query('more') ? SESSION_SIZE : SESSION_SIZE - (await answeredToday(c, userId, now)));
+  const roomLeft = async (c: Ctx, userId: string, now: number) => (c.req.query('more') ? SESSION_SIZE : SESSION_SIZE - (await answeredToday(c.get('db'), userId, now, aheadOf(c))));
 
-  async function pick(db: AppDatabase, { id: userId, dailyNewCardCap }: SafeUser, now: number, size: number): Promise<Picked<Ready>[]> {
-    if (size <= 0) return [];
-    const [list, learned] = await Promise.all([repo.listCards(db, userId, { status: ['active', 'leech'], limit: 400 }, now), untested(db, userId, now)]);
-    const ready = list.map((card): Ready => ({ ...card, folderName: card.folderName ?? '', variants: variantsOf(card), written: Boolean(card.variantsJson) }));
-    return pickToday([...learned, ...ready], now, size, dailyNewCardCap ?? undefined);
+  async function pick(db: AppDatabase, { id: userId, dailyNewCardCap }: Pick<SafeUser, 'id' | 'dailyNewCardCap'>, now: number, size: number, ahead: number): Promise<Picked<Ready>[]> {
+    const today = Math.floor((now + ahead) / DAY_MS);
+    const [list, learned, exams] = await Promise.all([
+      repo.listCards(db, userId, { status: ['active', 'leech'], limit: MOST }, now),
+      untested(db, userId, now),
+      db.select({ id: folders.id, at: folders.examAt }).from(folders).where(and(eq(folders.userId, userId), isNotNull(folders.examAt))),
+    ]);
+    const days = new Map(exams.map((e) => [e.id, Math.floor((e.at ?? 0) / DAY_MS)]));
+    // What is due latest is missing from a long list, and before an exam that counts too.
+    const soon = [...days].filter(([, day]) => day >= today).map(([id]) => id).slice(0, 50);
+    const forExam = list.length === MOST && soon.length > 0 ? await repo.listCards(db, userId, { status: ['active', 'leech'], folderIds: soon, limit: 500 }, now) : [];
+    const every = [...new Map([...list, ...forExam].map((card) => [card.id, card])).values()];
+    return pickToday([...learned, ...every.map(asReady)], now, size, dailyNewCardCap ?? undefined, { days, today, midnight: today * DAY_MS - ahead });
   }
 
+  /** How far ahead of UTC the student is, in milliseconds. */
+  const aheadOf = (c: Ctx) => Math.max(-840, Math.min(840, Number(c.req.query('tz')) || 0)) * 60_000;
+
   /** Things brought back since the student's own midnight. What was first learned today does not count. */
-  async function answeredToday(c: Ctx, userId: string, now: number): Promise<number> {
-    const ahead = Math.max(-840, Math.min(840, Number(c.req.query('tz')) || 0)) * 60_000;
+  async function answeredToday(db: AppDatabase, userId: string, now: number, ahead: number): Promise<number> {
     const midnight = Math.floor((now + ahead) / DAY_MS) * DAY_MS - ahead;
-    const db = c.get('db');
     const [row] = await db
       .select({ n: sql<number>`count(distinct ${reviewLogs.cardId})` })
       .from(reviewLogs)
@@ -111,14 +137,14 @@ export function registerTodayRoutes(app: LearnApp, { requireUser, withAi, check 
     const auth = requireUser(c);
     if (!auth) return c.json({ error: 'Unauthorized' }, 401);
     const now = Date.now();
-    const answered = await answeredToday(c, auth.user.id, now);
-    const picked = await pick(c.get('db'), auth.user, now, SESSION_SIZE - answered);
+    const answered = await answeredToday(c.get('db'), auth.user.id, now, aheadOf(c));
+    const picked = await pick(c.get('db'), auth.user, now, SESSION_SIZE - answered, aheadOf(c));
     const done = answered > 0 && picked.length === 0;
     const plan: TodayPlan = {
       items: picked.map((p) => ({ id: p.id, title: p.frontMd, folderName: p.folderName, reason: p.reason })),
       answered,
       done,
-      more: done && (await pick(c.get('db'), auth.user, now, 1)).length > 0,
+      more: done && (await pick(c.get('db'), auth.user, now, 1, aheadOf(c))).length > 0,
       unprepared: picked.some((p) => !p.written),
     };
     return c.json(plan);
@@ -130,9 +156,10 @@ export function registerTodayRoutes(app: LearnApp, { requireUser, withAi, check 
     if (!auth) return c.json({ error: 'Unauthorized' }, 401);
     const now = Date.now();
     const db = c.get('db');
-    const picked = await pick(db, auth.user, now, await roomLeft(c, auth.user.id, now));
+    const picked = await pick(db, auth.user, now, await roomLeft(c, auth.user.id, now), aheadOf(c));
     await wantFrames(db, auth.user.id, picked.flatMap((p) => p.variants.picture ?? []).map(({ videoId, second }) => ({ videoId, second })));
-    const plain = picked.filter((p) => !p.written);
+    // Each one is saved on its own, and one request may only ask the database so much.
+    const plain = picked.filter((p) => !p.written).slice(0, 12);
     if (plain.length === 0) return c.json({ written: 0 });
     return withAi(c, 'note_verify', async (apiKey) => {
       const written = await writeVariants(apiKey, plain.map((p) => ({ front: p.frontMd, back: p.backMd })));
@@ -152,9 +179,37 @@ export function registerTodayRoutes(app: LearnApp, { requireUser, withAi, check 
     if (!auth) return c.json({ error: 'Unauthorized' }, 401);
     const now = Date.now();
     const db = c.get('db');
-    const picked = await pick(db, auth.user, now, await roomLeft(c, auth.user.id, now));
+    const picked = await pick(db, auth.user, now, await roomLeft(c, auth.user.id, now), aheadOf(c));
     const frames = await readyFrames(db, auth.user.id, picked.flatMap((p) => p.variants.picture?.videoId ?? []));
     return c.json({ items: toItems(picked, frames) });
+  });
+
+  /** What keeps going wrong, and a short session on it. */
+  app.get('/api/weak', async (c) => {
+    const auth = requireUser(c);
+    if (!auth) return c.json({ error: 'Unauthorized' }, 401);
+    const now = Date.now();
+    const db = c.get('db');
+    const [logs, list] = await Promise.all([
+      db
+        .select({ cardId: reviewLogs.cardId, rating: reviewLogs.rating, reviewedAt: reviewLogs.reviewedAt, missed: reviewLogs.missedJson })
+        .from(reviewLogs)
+        .where(eq(reviewLogs.userId, auth.user.id))
+        .orderBy(desc(reviewLogs.reviewedAt))
+        .limit(1500),
+      repo.listCards(db, auth.user.id, { status: ['active', 'leech'], limit: 1000 }, now),
+    ]);
+    const byId = new Map(list.map((card) => [card.id, card]));
+    const spots = weakSpots(logs.map((l) => ({ ...l, missed: readMissed(l.missed) })))
+      .filter((s) => byId.has(s.cardId))
+      .slice(0, 30)
+      .map((s): WeakCard => ({ ...s, title: byId.get(s.cardId)!.frontMd, folderName: byId.get(s.cardId)!.folderName ?? '' }));
+    const picked = spots
+      .map((s) => ({ ...asReady(byId.get(s.cardId)!), reason: `Missed ${s.misses} of the last ${s.of} times` }))
+      .filter((card) => isRested(card, now))
+      .slice(0, SESSION_SIZE);
+    const frames = await readyFrames(db, auth.user.id, picked.flatMap((p) => p.variants.picture?.videoId ?? []));
+    return c.json({ spots, items: toItems(picked, frames) });
   });
 
   app.post('/api/today/grade', async (c) => {
@@ -203,4 +258,13 @@ export function registerTodayRoutes(app: LearnApp, { requireUser, withAi, check 
     const review = cardId ? await repo.recordReview(db, auth.user.id, { ...answer, cardId }) : null;
     return review ? c.json({ review }) : c.json({ error: 'Card not found' }, 404);
   });
+
+  return {
+    /** How many things are left of today's session. */
+    async waiting(db: AppDatabase, userId: string, now: number, ahead: number): Promise<number> {
+      const [user] = await db.select({ id: users.id, dailyNewCardCap: users.dailyNewCardCap }).from(users).where(eq(users.id, userId)).limit(1);
+      if (!user) return 0;
+      return (await pick(db, user, now, SESSION_SIZE - (await answeredToday(db, userId, now, ahead)), ahead)).length;
+    },
+  };
 }

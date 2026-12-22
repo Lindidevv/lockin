@@ -5,10 +5,18 @@ import { randomId } from './crypto';
 export const GEMINI_MODEL = 'gemini-3.8-flash';
 /** Tried in order. Google counts free requests per model, so a used-up one does not stop the next. */
 const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+/** Small models that answer in a second or two, and judge a short answer as well as the big ones. */
+const QUICK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash', GEMINI_MODEL];
 /** A model that has not answered by now is treated as busy. Only used where a slow answer is not expected. */
 const PATIENCE_MS = 45_000;
 /** No new model is tried after this long, so nobody waits for all of them one by one. */
 const GIVE_UP_MS = 100_000;
+/** The same two limits for an answer somebody is waiting for in the middle of a session. */
+const QUICK_PATIENCE_MS = 9_000;
+const QUICK_GIVE_UP_MS = 20_000;
+/** Models out of free requests, by key, so no call spends time asking them again. Forgotten when the worker restarts. */
+const resting = new Map<string, number>();
+const MINUTE = 60_000;
 const BUSY = 'Google’s models are busy right now. Try again in a minute.';
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
 
@@ -178,7 +186,17 @@ export async function callGeminiJson(
   apiKey: string,
   systemInstruction: string,
   parts: Array<Record<string, unknown>>,
-  opts?: { mediaResolution?: 'MEDIA_RESOLUTION_LOW' | 'MEDIA_RESOLUTION_MEDIUM'; temperature?: number; schema?: object; slow?: boolean },
+  opts?: {
+    mediaResolution?: 'MEDIA_RESOLUTION_LOW' | 'MEDIA_RESOLUTION_MEDIUM';
+    temperature?: number;
+    schema?: object;
+    /** Allowed to take minutes: a long video or a big file. */
+    slow?: boolean;
+    /** Somebody is waiting mid-question: small models first, and give up soon. */
+    quick?: boolean;
+    /** Little thinking. Right for choosing and sorting, not for building something with rules. */
+    brief?: boolean;
+  },
 ): Promise<unknown> {
   const generationConfig: Record<string, unknown> = {
     responseMimeType: 'application/json',
@@ -190,7 +208,11 @@ export async function callGeminiJson(
 
   const request = (config: object) =>
     JSON.stringify({ systemInstruction: { parts: [{ text: systemInstruction }] }, contents: [{ role: 'user', parts }], generationConfig: config });
-  const strict = opts?.schema ? request({ ...generationConfig, responseJsonSchema: opts.schema }) : null;
+  const extras = {
+    ...(opts?.schema ? { responseJsonSchema: opts.schema } : {}),
+    ...(opts?.brief || opts?.quick ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
+  };
+  const strict = Object.keys(extras).length > 0 ? request({ ...generationConfig, ...extras }) : null;
   const loose = request(generationConfig);
 
   const send = async (model: string, body: string) => {
@@ -199,7 +221,7 @@ export async function callGeminiJson(
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body,
-        ...(opts?.schema && !opts.slow ? { signal: AbortSignal.timeout(PATIENCE_MS) } : {}),
+        ...(opts?.slow ? {} : { signal: AbortSignal.timeout(opts?.quick ? QUICK_PATIENCE_MS : PATIENCE_MS) }),
       });
     } catch (err) {
       if (err instanceof Error && err.name === 'TimeoutError') return new Response('{}', { status: 503 });
@@ -207,7 +229,10 @@ export async function callGeminiJson(
     }
   };
 
-  let models = [GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS];
+  const all = opts?.quick ? QUICK_MODELS : [GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS];
+  const rested = all.filter((m) => (resting.get(`${apiKey}:${m}`) ?? 0) < Date.now());
+  // With every model resting, asking is the only way to learn that one is back.
+  let models = rested.length > 0 ? rested : all;
   let lastStatus = 500;
   let limited = false;
   const started = Date.now();
@@ -216,7 +241,7 @@ export async function callGeminiJson(
     if (round > 0) await new Promise((done) => setTimeout(done, 1500));
     const busy: string[] = [];
     for (const model of models) {
-      if (opts?.schema && !opts.slow && Date.now() - started > GIVE_UP_MS) throw new Error(BUSY);
+      if (!opts?.slow && Date.now() - started > (opts?.quick ? QUICK_GIVE_UP_MS : GIVE_UP_MS)) throw new Error(BUSY);
       let res = await send(model, strict ?? loose);
       if (res.status === 400 && strict) res = await send(model, loose);
       if (res.ok) {
@@ -229,7 +254,11 @@ export async function callGeminiJson(
       if (res.status === 503) busy.push(model);
       // Not enabled for this key, or out of free requests: the next model may still answer.
       else if (![403, 404, 429].includes(res.status)) throw new Error(`Gemini API request failed (HTTP ${lastStatus}). Check your key or try again.`);
-      limited ||= res.status === 429;
+      if (res.status === 429) {
+        limited = true;
+        const wholeDay = (await res.text().catch(() => '')).includes('PerDay');
+        resting.set(`${apiKey}:${model}`, Date.now() + (wholeDay ? 30 * MINUTE : MINUTE));
+      }
     }
     models = busy;
   }
@@ -241,7 +270,7 @@ export async function callGeminiJson(
   throw new Error(`Gemini API request failed (HTTP ${lastStatus}). Check your key or try again.`);
 }
 
-async function uploadToGeminiFileApi(
+export async function uploadToGeminiFileApi(
   apiKey: string,
   bytes: Uint8Array,
   mimeType: string,
@@ -289,14 +318,14 @@ async function uploadToGeminiFileApi(
     if (check.ok) {
       const meta = (await check.json()) as { state?: string };
       if (meta.state === 'ACTIVE') return { uri: fileUri, name: fileName };
-      if (meta.state === 'FAILED') throw new Error('Gemini failed processing uploaded clip');
+      if (meta.state === 'FAILED') throw new Error('Gemini could not read that file');
     }
     await new Promise((r) => setTimeout(r, 2000));
   }
   return { uri: fileUri, name: fileName };
 }
 
-async function deleteGeminiFile(apiKey: string, fileName: string): Promise<void> {
+export async function deleteGeminiFile(apiKey: string, fileName: string): Promise<void> {
   await fetch(`${GEMINI_BASE}/v1beta/${fileName}`, {
     method: 'DELETE',
     headers: { 'x-goog-api-key': apiKey },
@@ -580,13 +609,34 @@ function buildFallbackQuiz(
   };
 }
 
+const GRADE_SHAPE = {
+  type: 'object',
+  properties: {
+    score: { type: 'integer' },
+    passed: { type: 'boolean' },
+    recommendedRating: { type: 'integer' },
+    feedback: text,
+    missedPoints: { type: 'array', items: text },
+    nextQuestion: text,
+  },
+  required: ['score', 'passed', 'recommendedRating', 'feedback', 'missedPoints'],
+};
+
+/** `unchecked`: no AI read the answer, so the score is only a count of matching words. */
+export type Graded = z.infer<typeof GradeOutputSchema> & { unchecked?: true };
+const onlyCompared = (...answer: Parameters<typeof heuristicGrade>): Graded => ({
+  ...heuristicGrade(...answer),
+  unchecked: true,
+  feedback: 'The AI could not check this one, so only the words were compared. Compare it with the answer yourself.',
+});
+
 export async function gradeRecallAnswer(params: {
   apiKey?: string;
   prompt: string;
   modelAnswer: string;
   expectedKeyPoints: string[];
   userAnswer: string;
-}): Promise<z.infer<typeof GradeOutputSchema>> {
+}): Promise<Graded> {
   const cleanUser = params.userAnswer.trim();
   if (!cleanUser) {
     return {
@@ -599,7 +649,7 @@ export async function gradeRecallAnswer(params: {
   }
 
   if (!params.apiKey) {
-    return heuristicGrade(cleanUser, params.modelAnswer, params.expectedKeyPoints);
+    return onlyCompared(cleanUser, params.modelAnswer, params.expectedKeyPoints);
   }
 
   const systemInstruction = `You grade a student's active-recall answer strictly and fairly against expected key points.
@@ -625,10 +675,12 @@ Rating guide: 1=Again (<55), 2=Hard (55-74), 3=Good (75-91), 4=Easy (92-100).`;
   try {
     const raw = await callGeminiJson(params.apiKey, systemInstruction, [{ text: prompt }], {
       temperature: 0.1,
+      schema: GRADE_SHAPE,
+      quick: true,
     });
     return GradeOutputSchema.parse(raw);
   } catch {
-    return heuristicGrade(cleanUser, params.modelAnswer, params.expectedKeyPoints);
+    return onlyCompared(cleanUser, params.modelAnswer, params.expectedKeyPoints);
   }
 }
 

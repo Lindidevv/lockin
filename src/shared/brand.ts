@@ -18,9 +18,9 @@ export type DomainId = (typeof DOMAINS)[number]['id'];
 export const DOMAIN_IDS = DOMAINS.map((d) => d.id) as [DomainId, ...DomainId[]];
 
 export const PLAN_LIMITS = {
-  free: { videoWatchesPerDay: 3, quizGensPerDay: 10, noteVerifyPerDay: 15, maxUploadMb: 20 },
-  pro: { videoWatchesPerDay: 30, quizGensPerDay: 80, noteVerifyPerDay: 100, maxUploadMb: 20 },
-  admin: { videoWatchesPerDay: 99999, quizGensPerDay: 99999, noteVerifyPerDay: 99999, maxUploadMb: 20 },
+  free: { videoWatchesPerDay: 3, quizGensPerDay: 10, noteVerifyPerDay: 15, recordingsPerDay: 30, maxUploadMb: 20 },
+  pro: { videoWatchesPerDay: 30, quizGensPerDay: 80, noteVerifyPerDay: 100, recordingsPerDay: 200, maxUploadMb: 20 },
+  admin: { videoWatchesPerDay: 99999, quizGensPerDay: 99999, noteVerifyPerDay: 99999, recordingsPerDay: 99999, maxUploadMb: 20 },
 } as const;
 
 export type PlanTier = keyof typeof PLAN_LIMITS;

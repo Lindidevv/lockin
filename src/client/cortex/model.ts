@@ -1,7 +1,7 @@
 import { DOMAINS, type DomainId } from '../../shared/brand';
 import type { KnowledgeGraph } from '../../shared/graph';
 import type { FolderWithHealth } from '../../shared/types';
-import { seeded } from './fibres';
+import { seeded } from './seeded';
 
 export type Vec3 = [number, number, number];
 export type MemoryState = 'held' | 'drifting' | 'fading' | 'new';

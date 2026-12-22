@@ -22,6 +22,10 @@
 - The tutor recommends, the student decides. Every way to learn stays available, with the reason for its rank in one line.
 - A guided lesson is one page with steps. Pieces are built in the background and appear when ready, so there is always something to start on.
 - Revision never asks the same kind of question twice in a row when it can help it. Recognising is for warming up; anything missed comes back to be explained in your own words.
+- One box takes everything: words, PDFs, photos and links. Several topics become a list to pick from, never one giant lesson.
+- Anything the AI makes shows a percentage and the time left, estimated from how long past ones took. It stops short of 100% until the work is really there.
+- In revision the right answer shows at once. The AI's feedback joins it when it arrives and never holds up the next question.
+- When Claude has checked a lesson, the page says so and lists what it corrected.
 - Everything made is filed in a topic and joined to what it came from without being asked. "Only what I learned here" hides the rest of the brain, not just the list.
 
 ## Rules

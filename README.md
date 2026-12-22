@@ -13,15 +13,19 @@ A drill-first, multi-domain learning and spaced-repetition web application built
 
 ## Learning methods
 
-- **Guided lessons** (`/app/learn`): say what you want to understand, or paste a YouTube link. The tutor ranks five ways to learn that topic (watch, take apart, read, play, get tested) with a reason for each. You pick one or more and it builds them into one lesson, in the order that suits the topic.
+- **Bring anything** (`/app/learn`): drop in PDFs, photos, links and text together. LOCKIN lists the topics it finds, you pick one to start with and the rest wait as a study plan. Files are read once and not kept; a note is written for each topic.
+- **Guided lessons** (`/app/learn`): say what you want to understand, or paste a YouTube link. The tutor ranks five ways to learn that topic (watch, take apart, read, play, get tested) with a reason for each. You pick one or more and it builds them into one lesson, in the order that suits the topic. The parts are made at the same time, with a percentage and the time left.
 - **Today's revision** (`/app/today`): about eight questions on what is closest to being forgotten, with the reason beside each. The kind of question changes: teach it, pick the right one, put it in order, find the mistake, describe the picture. What you miss comes back before you finish.
 - **Lessons and games** (`/app/learn`): ask anything. The tutor reads your matching notes first, cites them and names what they do not cover. A lesson starts with a guess and ends with you explaining it back. A game turns the topic into a cause and effect system to keep alive.
 - **Knowledge** (`/app/knowledge`): every note and every link between notes, inside the cortex.
 - **Notes** from your own writing, pasted AI summaries, `.md`/`.txt` files, video analysis and saved lessons. Any note can suggest recall cards, which wait for your approval.
 - **Recall**: say how sure you are before the answer, forgotten cards return in the same session, and mixed recall takes turns between topics.
+- **Weak spots** (`/app/weak`): what you miss again and again, what your answers leave out, and a short session on only that.
+- **Exam dates**: give a topic a date and today's revision makes sure it all comes back before then.
+- **Say it out loud**: any written answer can be spoken instead.
 - **Explain it simply** (Feynman) and **Empty your head** (blurting) check a whole topic against your weakest cards.
 
-What leaves the app: the question, the matching note passages, the note you ask for cards from, your explanations and your videos go to Gemini. Opening home or today's revision also sends the questions and answers of the cards picked for today, once each, to have them asked in other ways. Everything else waits until you press a button.
+What leaves the app: the question, the matching note passages, the note you ask for cards from, your explanations, your recordings, the files you bring and your videos go to Gemini. Opening home or today's revision also sends the questions and answers of the cards picked for today, once each, to have them asked in other ways. Everything else waits until you press a button.
 
 ## Local Development
 
@@ -108,6 +112,27 @@ node tools/study-helper.mjs --install    # check every 10 minutes (Windows Task 
 ```
 
 Each video is downloaded to a temporary folder, three stills are taken per moment, the most detailed is sent, and the download is deleted. When YouTube refuses for a while, the moments wait for the next run, for up to a month.
+
+## A second look by Claude
+
+A job on your PC has Claude Code read what Gemini wrote and correct what is wrong or unclear, using your own Claude plan. It works only for the account whose token is in `.env.vault`, and only while the PC is on. Lessons never wait for it. What it changed is listed at the bottom of the lesson.
+
+```bash
+node tools/claude-check.mjs --dry-run    # show the corrections, change nothing
+node tools/claude-check.mjs              # check up to 3 of the newest
+node tools/claude-check.mjs --install    # every 30 minutes (Windows Task Scheduler)
+```
+
+There is no "Sign in with Claude" in the site, because Anthropic [does not allow it](https://code.claude.com/docs/en/legal-and-compliance) for other apps.
+
+## Daily reminder
+
+Turned on per device in `/app/settings`. On an iPhone it only works from the home screen icon. Pages has no timer, so a second Worker, `workers/reminders`, calls the site every 15 minutes. The push itself carries no message.
+
+```bash
+node scripts/setup-reminders.mjs --local   # keys for this PC, in .dev.vars
+node scripts/setup-reminders.mjs --live    # once: secrets for the site, then the timer Worker. Deploy the site after it
+```
 
 ## Paying for Gemini
 

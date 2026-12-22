@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Trash2 } from 'lucide-react';
+import { askFor, type StudyPlan } from '../../shared/bring';
 import type { LessonListItem } from '../../shared/learn';
 import { AskBox } from '../components/AskBox';
 import { api } from '../lib/api';
@@ -25,6 +26,12 @@ const METHODS = [
     text: 'Three minutes, a blank page and one topic. Answer what you left out, then empty your head again.',
   },
   {
+    to: '/app/weak',
+    name: 'Fix your weak spots',
+    by: 'Error correction',
+    text: 'The questions you keep missing, what your answers leave out, and a short session on only those.',
+  },
+  {
     to: '/app/drill?mode=mix',
     name: 'Mix everything',
     by: 'Interleaving',
@@ -46,6 +53,10 @@ export function LearnPage() {
   const [notDeleted, setNotDeleted] = useState(false);
   const [made, setMade] = useState<LessonListItem[] | null>(null);
 
+  const [plans, setPlans] = useState<StudyPlan[]>([]);
+  const loadPlans = () => void api.listPlans().then((r) => setPlans(r.plans)).catch(() => {});
+  useEffect(loadPlans, []);
+
   useEffect(() => {
     let gone = false;
     api
@@ -60,7 +71,39 @@ export function LearnPage() {
   return (
     <div className="learn">
       <h1>Learn it once. Keep it for years.</h1>
-      <AskBox key={asked} initial={asked} noteId={params.get('note') ?? undefined} />
+      <AskBox key={asked} initial={asked} noteId={params.get('note') ?? undefined} onPlan={loadPlans} />
+
+      {plans.map((p) => {
+        const left = p.topics.filter((t) => !t.lessonId).length;
+        return (
+          <section key={p.id} aria-labelledby={`plan-${p.id}`} className="plan">
+            <h2 id={`plan-${p.id}`}>{p.title}</h2>
+            <p>{left === 0 ? 'Every topic has its lesson.' : `${p.topics.length - left} of ${p.topics.length} topics started.`}</p>
+            <ol>
+              {p.topics.map((t) => (
+                <li key={t.noteId} data-done={Boolean(t.lessonId)}>
+                  <Link to={t.lessonId ? `/app/learn/${t.lessonId}` : `/app/learn?q=${encodeURIComponent(askFor(t))}&note=${encodeURIComponent(t.noteId)}`}>
+                    <b>{t.title}</b>
+                    <span>{t.lessonId ? 'Open the lesson' : t.why}</span>
+                  </Link>
+                </li>
+              ))}
+            </ol>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => void api.deletePlan(p.id).then(() => setPlans((had) => had.filter((x) => x.id !== p.id))).catch(() => setNotDeleted(true))}
+            >
+              Remove this plan
+            </button>
+          </section>
+        );
+      })}
+      {notDeleted && (
+        <p role="alert" className="mind-error">
+          That was not deleted. Try again.
+        </p>
+      )}
 
       <section aria-labelledby="methods-title">
         <h2 id="methods-title">Make it stay</h2>
@@ -80,11 +123,6 @@ export function LearnPage() {
       {made && made.length > 0 && (
         <section aria-labelledby="made-title">
           <h2 id="made-title">What you have made</h2>
-          {notDeleted && (
-            <p role="alert" className="mind-error">
-              That was not deleted. Try again.
-            </p>
-          )}
           <ul className="made">
             {made.map((l) => (
               <li key={l.id}>

@@ -6,6 +6,8 @@ import { GradeView } from '../components/GradeView';
 import { MarkdownView } from '../components/MarkdownView';
 import { rankTopics } from '../cortex/model';
 import { useCortex } from '../cortex/stage';
+import { Making } from '../components/Making';
+import { SpeakButton } from '../components/SpeakButton';
 import { api, ApiError, type RecallGrade } from '../lib/api';
 
 const BLURT_SECONDS = 180;
@@ -60,6 +62,7 @@ export function ExplainPage() {
     if (started && !result) boxRef.current?.focus();
   }, [started, result]);
 
+  const [speaking, setSpeaking] = useState(false);
   async function check() {
     if (!answer.trim() || checking) return;
     setChecking(true);
@@ -76,7 +79,7 @@ export function ExplainPage() {
   }
 
   function again() {
-    if (result) setFirst((f) => f ?? result.grade.score);
+    if (result && !result.grade.unchecked) setFirst((f) => f ?? result.grade.score);
     setResult(null);
     setAnswer('');
     setLeft(BLURT_SECONDS);
@@ -136,9 +139,11 @@ export function ExplainPage() {
                   {`What you know about ${name}`}
                 </label>
                 <textarea ref={boxRef} id="explain-text" rows={11} maxLength={8000} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder={blurt ? 'Go.' : `${name} is…`} />
-                <button type="button" className="btn-lime" disabled={!answer.trim() || checking} onClick={() => void check()}>
-                  {checking ? 'Checking against your cards…' : 'Show me the gaps'}
+                <SpeakButton onText={setAnswer} onBusy={setSpeaking} max={8000} disabled={checking} />
+                <button type="button" className="btn-lime" disabled={!answer.trim() || checking || speaking} onClick={() => void check()}>
+                  {speaking ? 'Finish speaking first' : 'Show me the gaps'}
                 </button>
+                {checking && <Making work="grade" label="Checking against your cards." />}
               </>
             )}
           </>

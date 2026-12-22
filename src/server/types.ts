@@ -16,6 +16,10 @@ export interface Env {
   TURNSTILE_SITE_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /** For the daily reminder. `node scripts/setup-reminders.mjs` makes all three. */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  CRON_SECRET?: string;
 }
 
 export type AppDatabase = DrizzleD1Database<typeof schema>;

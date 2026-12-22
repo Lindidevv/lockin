@@ -1,6 +1,6 @@
 import type { DomainId } from '../../shared/brand';
 import type { KnowledgeGraph } from '../../shared/graph';
-import { seeded } from './fibres';
+import { seeded } from './seeded';
 
 /** Half-sizes of the space inside the folded shell, in scene units: front to back, height, side to side. */
 const ROOM = [1.42, 0.78, 0.98] as const;

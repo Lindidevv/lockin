@@ -758,6 +758,11 @@ body::before {
 .today-results span:first-child { flex: 1 1 280px; }
 .today-results span:last-child { font-size: 15px; color: var(--ink-muted); }
 .today-results [data-right='true'] { color: var(--emerald); }
+.late-checks { margin-top: 28px; }
+.late-checks h2 { margin: 0; font-size: 22px; font-weight: 600; }
+.late-checks ul { margin: 0; padding: 0; list-style: none; }
+.late-checks li { padding: 14px 0; border-bottom: 1px solid var(--border-soft); }
+.late-checks p { margin: 4px 0 0; color: var(--ink-muted); }
 
 /* What to revise today, on home */
 .today { margin-bottom: 28px; padding: 18px; border-radius: var(--radius-lg); background: var(--paper-elevated); }
@@ -767,6 +772,58 @@ body::before {
 .today li { padding: 10px 0; border-top: 1px solid var(--border-soft); }
 .today li b { display: -webkit-box; overflow: hidden; font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .today li span { display: block; margin-top: 2px; font-size: 13px; color: var(--ink-muted); }
+
+/* Waiting for the AI */
+.making { width: 100%; max-width: 620px; }
+.making + nav { margin-top: 24px; }
+.making p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 20px; margin: 0; font-size: 15px; }
+.making p span + span { color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.making progress { display: block; width: 100%; height: 6px; margin-top: 10px; border: 0; border-radius: 6px; overflow: hidden; background: var(--sand-deep); appearance: none; }
+.making progress::-webkit-progress-bar { background: var(--sand-deep); }
+.making progress::-webkit-progress-value { background: var(--lime); transition: width 500ms linear; }
+.making progress::-moz-progress-bar { background: var(--lime); }
+.speak[data-on='true'] { border-color: var(--vermilion); color: var(--vermilion); }
+.speak-error { flex-basis: 100%; margin: 0; }
+
+/* What Claude checked */
+.checked { margin: 40px 0 0; max-width: 62ch; font-size: 15px; color: var(--ink-muted); }
+.checked summary { min-height: 32px; font-weight: 600; cursor: pointer; }
+.checked ul { display: grid; gap: 6px; margin: 8px 0 0; padding-left: 20px; list-style: disc; }
+
+/* One box for everything */
+.ask-box { display: grid; border: 1px solid var(--border-ink); border-radius: var(--radius-lg); background: var(--paper); transition: border-color var(--dur-ui), background-color var(--dur-ui); }
+.ask-box textarea { border: 0; background: none; }
+.ask-box:has(textarea:focus-visible) { outline: 2px solid var(--lime); outline-offset: 2px; }
+.ask-box textarea:focus-visible { outline: none; }
+.ask[data-over='true'] .ask-box { border-color: var(--lime); background: var(--paper-elevated); }
+.ask-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0 12px 12px; list-style: none; }
+.ask-files li { display: flex; align-items: center; max-width: 100%; padding-left: 14px; border-radius: var(--radius-md); background: var(--sand-deep); font-size: 14px; }
+.ask-files li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-files small { color: var(--ink-muted); }
+.ask-files button { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border: 0; background: none; color: var(--ink-muted); cursor: pointer; }
+.ask-files button:hover { color: var(--ink); }
+.plan h2 { margin: 0 0 6px; }
+.plan > p { margin: 0; font-size: 15px; color: var(--ink-muted); }
+.plan ol { margin: 18px 0; padding: 0 0 0 26px; list-style: decimal; }
+.plan li { border-top: 1px solid var(--border-soft); }
+.plan li a { display: block; padding: 14px 0; }
+.plan li b { display: block; font-size: 18px; font-weight: 600; }
+.plan li span { font-size: 15px; color: var(--ink-muted); }
+.plan li[data-done='true'] span { color: var(--emerald); }
+.plan li a:hover b { color: var(--amber); }
+
+/* Weak spots and exams */
+.weak { margin: 36px 0 0; padding: 0; list-style: none; }
+.weak > li { padding: 18px 0; border-top: 1px solid var(--border-soft); }
+.weak b { display: block; font-size: 18px; font-weight: 600; text-wrap: pretty; overflow-wrap: anywhere; }
+.weak span, .weak p { margin: 4px 0 0; font-size: 15px; color: var(--ink-muted); }
+.weak p { margin-top: 12px; }
+.weak ul { margin: 4px 0 0; padding-left: 20px; list-style: disc; }
+.today > .text-link { display: inline-block; margin-top: 14px; }
+.exam { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; font-size: 15px; }
+.exam label { font-weight: 600; }
+.exam input { min-height: 44px; padding: 0 14px; border: 1px solid var(--border-ink); border-radius: var(--radius-md); background: var(--paper); color-scheme: dark; }
+.exam span { color: var(--ink-muted); }
 
 @media (hover: hover) and (pointer: fine) {
   .steps button:hover:not([aria-current]), .placed button:hover:not(:disabled) { background: var(--sand-deep); }
@@ -779,5 +836,5 @@ body::before {
 }
 @media (prefers-reduced-motion: reduce) {
   .quizzing-item { animation: none; }
-  .quizzing progress::-webkit-progress-value { transition: none; }
+  .quizzing progress::-webkit-progress-value, .making progress::-webkit-progress-value { transition: none; }
 }

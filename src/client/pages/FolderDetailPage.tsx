@@ -24,6 +24,8 @@ import { FolderRetentionChart } from '../components/FolderRetentionChart';
 import { MarkdownView } from '../components/MarkdownView';
 import { TopicNotes } from '../components/TopicNotes';
 import { memoryState } from '../cortex/model';
+import { ExamDate } from '../components/ExamDate';
+import { Making } from '../components/Making';
 import { api, ApiError } from '../lib/api';
 
 const APPROVE_AT_ONCE = 50;
@@ -319,6 +321,12 @@ export function FolderDetailPage() {
         </div>
       </div>
 
+      <ExamDate folderId={folder.id} examAt={folder.examAt} onChange={(examAt) => setFolder((f) => f && { ...f, examAt })} />
+
+      {uploadingClip && <Making work="upload" label="Reading your clip." />}
+      {watchingYt && !uploadingClip && <Making work="watch" label="Watching the video." />}
+      {launchingQuiz && <Making work="quiz" label="Writing your quiz." />}
+      {reexplainingCardId && <Making work="reexplain" label="Making that card simpler." />}
       {banner && (
         <div
           role="status"

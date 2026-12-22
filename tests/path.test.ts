@@ -241,4 +241,27 @@ describe('one lesson made of several ways', () => {
     await me('POST', '/api/today/review', { id: data.items[0].id, rating: 3 });
     expect((await me('POST', `/api/paths/${path.id}/recall`)).data.items.map((i: any) => i.id)).toEqual([data.items[1].id]);
   });
+
+  it('lets Claude correct those questions on their own cards', async () => {
+    const { api, me } = await start();
+    world();
+    const path = await makePath(me, ['text', 'recall']);
+    await me('POST', '/api/lessons', { question: path.question, fromId: path.id });
+    const { items } = (await me('POST', `/api/paths/${path.id}/recall`)).data;
+    const { data: token } = await me('POST', '/api/import-tokens', { label: 'pc' });
+    const pc = async (method: string, at: string, body?: unknown) =>
+      (await api.request(at, { method, headers: { Authorization: `Bearer ${token.token ?? token.rawToken}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json() as any;
+    vi.useFakeTimers({ now: Date.now() + 120_000, toFake: ['Date'] });
+    try {
+      const offered = (await pc('GET', '/api/helper/second-look')).items.find((i: any) => i.kind === 'path');
+      const key = Object.keys(offered.content.cards)[0];
+      expect(await pc('PUT', `/api/helper/second-look/${offered.id}`, { version: offered.version, fixes: [{ at: `cards.${key}.back`, to: 'The corrected answer.', why: 'It was wrong.' }] })).toMatchObject({ changed: 1 });
+      const backs = (await api.db.prepare('SELECT back_md AS back FROM cards').all()).results.map((r: any) => r.back);
+      expect(backs).toContain('The corrected answer.');
+      expect(backs).toHaveLength(items.length);
+      expect((await me('GET', `/api/lessons/${path.id}`)).data.path.checked.changes).toEqual(['It was wrong.']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

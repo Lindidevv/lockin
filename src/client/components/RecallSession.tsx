@@ -3,19 +3,29 @@ import { clock, youtubeAt } from '../../shared/path';
 import { shuffled, withBetter, type TodayItem } from '../../shared/today';
 import { useCortex } from '../cortex/stage';
 import { api, ApiError, type RecallGrade } from '../lib/api';
+import { useSaves } from '../lib/use-saves';
 import { GradeView } from './GradeView';
+import { Making } from './Making';
 import { MarkdownView } from './MarkdownView';
+import { SpeakButton } from './SpeakButton';
+import { Unsaved } from './Unsaved';
 
 type Rating = 1 | 2 | 3 | 4;
 interface Answered {
   rating: Rating;
   text?: string;
   grade?: RecallGrade;
+  /** The AI is still reading the answer. It never holds up the next question. */
+  late?: Promise<RecallGrade | null>;
 }
+/** How long the end of a session may wait for a check that is still running. */
+const LATE_MS = 10_000;
 export interface SessionResult {
   item: TodayItem;
   right: boolean;
   nextDueAt: number;
+  /** What the AI said after the student had already gone on. */
+  late?: RecallGrade;
 }
 
 const ASK: Record<TodayItem['format'], string> = {
@@ -31,8 +41,9 @@ export function RecallSession({ items, better, onDone }: { items: TodayItem[]; b
   const cortex = useCortex();
   const [queue, setQueue] = useState<(TodayItem & { again?: boolean })[]>(items);
   const [at, setAt] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [ending, setEnding] = useState(false);
+  const [unsaved, setUnsaved] = useState(0);
+  const { saves, failed } = useSaves();
   const results = useRef<SessionResult[]>([]);
   const startedAt = useRef(Date.now());
   const item = queue[at];
@@ -48,39 +59,71 @@ export function RecallSession({ items, better, onDone }: { items: TodayItem[]; b
   }, [better]);
   if (!item) return null;
 
-  async function next(answer: Answered) {
-    if (saving) return;
-    setSaving(true);
-    setError(null);
-    try {
-      let retry: (TodayItem & { again: boolean }) | null = null;
-      if (!item.again) {
+  function next(answer: Answered) {
+    let more = queue.length;
+    // Anything that failed earlier gets another chance while there is still time.
+    saves.retry();
+    if (!item.again) {
+      const durationMs = Date.now() - startedAt.current;
+      const submission = crypto.randomUUID();
+      saves.add(async () => {
+        const late = answer.grade ? null : await saves.inTime(answer.late, LATE_MS);
+        const grade = answer.grade ?? late;
+        // "I had it" was said before the AI had read the answer. What it found decides when the card returns.
+        const rating = late && answer.rating === 3 ? (late.recommendedRating >= 3 ? late.recommendedRating : 2) : answer.rating;
         const { review } = await api.reviewToday({
           id: item.id,
-          rating: answer.rating,
+          rating,
           userAnswerText: answer.text || undefined,
-          aiScore: answer.grade?.score,
-          aiFeedback: answer.grade?.feedback,
-          durationMs: Date.now() - startedAt.current,
+          aiScore: grade?.score,
+          aiFeedback: grade?.feedback,
+          missed: grade?.missedPoints,
+          durationMs,
+          submission,
         });
-        results.current.push({ item, right: answer.rating > 1, nextDueAt: review.nextDueAt });
-        // Recognising an answer just seen is easy, so the second try is always in your own words.
-        if (answer.rating === 1) retry = { ...item, format: item.format === 'picture' ? 'picture' : 'teach', again: true };
+        results.current.push({ item, right: rating > 1, nextDueAt: review.nextDueAt, late: late ?? undefined });
+      });
+      // Recognising an answer just seen is easy, so the second try is always in your own words.
+      if (answer.rating === 1) {
+        setQueue((q) => [...q, { ...item, format: item.format === 'picture' ? 'picture' : 'teach', again: true }]);
+        more++;
       }
-      cortex.fire((answer.rating - 1) / 3);
-      startedAt.current = Date.now();
-      const second = retry;
-      if (second) setQueue((q) => [...q, second]);
-      if (!second && at + 1 >= queue.length) onDone(results.current);
-      else setAt(at + 1);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'That answer was not saved. Try again.');
-    } finally {
-      setSaving(false);
     }
+    cortex.fire((answer.rating - 1) / 3);
+    startedAt.current = Date.now();
+    if (at + 1 >= more) void finish();
+    else setAt(at + 1);
   }
 
-  const shared = { item, saving, onNext: (a: Answered) => void next(a) };
+  async function finish() {
+    setEnding(true);
+    const lost = await saves.settle();
+    setUnsaved(lost);
+    if (lost === 0) done();
+  }
+  function done() {
+    const place = (r: SessionResult) => items.findIndex((i) => i.id === r.item.id);
+    onDone([...results.current].sort((a, b) => place(a) - place(b)));
+  }
+
+  if (ending)
+    return unsaved > 0 ? (
+      <Unsaved
+        count={unsaved}
+        onRetry={() => {
+          setUnsaved(0);
+          saves.retry();
+          void finish();
+        }}
+        onSkip={results.current.length > 0 ? done : undefined}
+      />
+    ) : (
+      <p role="status" className="mind-empty">
+        Saving your answers…
+      </p>
+    );
+
+  const shared = { item, onNext: next };
   return (
     <div className="quizzing">
       <div className="quizzing-top">
@@ -90,6 +133,7 @@ export function RecallSession({ items, better, onDone }: { items: TodayItem[]; b
         <span>{item.folderName}</span>
       </div>
       <progress value={at} max={queue.length} aria-label="Questions answered" />
+      {failed > 0 && <Unsaved count={failed} onRetry={saves.retry} />}
       <div key={at} ref={asked} tabIndex={-1} role="group" aria-label={`Question ${at + 1}`} className="quizzing-item">
         <p className="quizzing-kind">
           <b>{item.again ? 'Second try' : ASK[item.format]}</b>
@@ -105,22 +149,16 @@ export function RecallSession({ items, better, onDone }: { items: TodayItem[]; b
           <Teach {...shared} />
         )}
       </div>
-      {error && (
-        <p role="alert" className="mind-error">
-          {error}
-        </p>
-      )}
     </div>
   );
 }
 
 interface Props {
   item: TodayItem;
-  saving: boolean;
   onNext: (a: Answered) => void;
 }
 
-function Verdict({ right, children, saving, onNext }: { right: boolean; children: ReactNode; saving: boolean; onNext: () => void }) {
+function Verdict({ right, children, onNext }: { right: boolean; children: ReactNode; onNext: () => void }) {
   return (
     <div className="verdict" data-right={right}>
       <div role="status">
@@ -129,14 +167,14 @@ function Verdict({ right, children, saving, onNext }: { right: boolean; children
         </p>
         {children}
       </div>
-      <button type="button" className="btn-lime" autoFocus disabled={saving} onClick={onNext}>
-        {saving ? 'Saving…' : 'Next'}
+      <button type="button" className="btn-lime" autoFocus onClick={onNext}>
+        Next
       </button>
     </div>
   );
 }
 
-function Choice({ item, choice, saving, onNext }: Props & { choice: NonNullable<TodayItem['choice']> }) {
+function Choice({ item, choice, onNext }: Props & { choice: NonNullable<TodayItem['choice']> }) {
   const [picked, setPicked] = useState<number | null>(null);
   const right = picked === choice.answer;
   return (
@@ -150,7 +188,7 @@ function Choice({ item, choice, saving, onNext }: Props & { choice: NonNullable<
         ))}
       </div>
       {picked !== null && (
-        <Verdict right={right} saving={saving} onNext={() => onNext({ rating: right ? 3 : 1, text: choice.options[picked] })}>
+        <Verdict right={right} onNext={() => onNext({ rating: right ? 3 : 1, text: choice.options[picked] })}>
           {!right && <p>It is: {choice.options[choice.answer]}</p>}
           {choice.why ? <p>{choice.why}</p> : item.back !== choice.options[choice.answer] && <MarkdownView content={item.back} />}
         </Verdict>
@@ -159,7 +197,7 @@ function Choice({ item, choice, saving, onNext }: Props & { choice: NonNullable<
   );
 }
 
-function Order({ item, order, saving, onNext }: Props & { order: NonNullable<TodayItem['order']> }) {
+function Order({ item, order, onNext }: Props & { order: NonNullable<TodayItem['order']> }) {
   const [start] = useState(() => {
     const mixed = shuffled(order.items, item.id);
     return mixed.every((x, i) => x === order.items[i]) ? mixed.reverse() : mixed;
@@ -200,7 +238,7 @@ function Order({ item, order, saving, onNext }: Props & { order: NonNullable<Tod
         </button>
       )}
       {checked && (
-        <Verdict right={right} saving={saving} onNext={() => onNext({ rating: right ? 3 : 1, text: placed.join(' > ') })}>
+        <Verdict right={right} onNext={() => onNext({ rating: right ? 3 : 1, text: placed.join(' > ') })}>
           {!right && (
             <ol className="placed-right">
               {order.items.map((x) => (
@@ -215,7 +253,7 @@ function Order({ item, order, saving, onNext }: Props & { order: NonNullable<Tod
   );
 }
 
-function Mistake({ mistake, saving, onNext }: Props & { mistake: NonNullable<TodayItem['mistake']> }) {
+function Mistake({ mistake, onNext }: Props & { mistake: NonNullable<TodayItem['mistake']> }) {
   const [picked, setPicked] = useState<number | null>(null);
   const right = picked === mistake.wrong;
   return (
@@ -229,7 +267,7 @@ function Mistake({ mistake, saving, onNext }: Props & { mistake: NonNullable<Tod
         ))}
       </div>
       {picked !== null && (
-        <Verdict right={right} saving={saving} onNext={() => onNext({ rating: right ? 3 : 1, text: mistake.sentences[picked] })}>
+        <Verdict right={right} onNext={() => onNext({ rating: right ? 3 : 1, text: mistake.sentences[picked] })}>
           {!right && <p>The wrong one was: {mistake.sentences[mistake.wrong]}</p>}
           <p>It should say: {mistake.fix}</p>
         </Verdict>
@@ -239,29 +277,41 @@ function Mistake({ mistake, saving, onNext }: Props & { mistake: NonNullable<Tod
 }
 
 /** Saying it in your own words, about an idea or about a still from a video. */
-function Teach({ item, saving, onNext }: Props) {
+function Teach({ item, onNext }: Props) {
   const picture = item.format === 'picture' ? item.picture : undefined;
   const [text, setText] = useState('');
+  const [speaking, setSpeaking] = useState(false);
   const [checking, setChecking] = useState(false);
+  const late = useRef<Promise<RecallGrade | null> | null>(null);
   const [grade, setGrade] = useState<RecallGrade | null>(null);
   const [shown, setShown] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const had = grade !== null && grade.recommendedRating >= 3;
 
-  async function check() {
-    if (!text.trim() || checking) return;
+  /** The answer is shown at once, to compare with. The AI's opinion joins it when it is ready. */
+  function check() {
+    if (!text.trim() || shown || speaking) return;
+    setShown(true);
     setChecking(true);
-    setError(null);
-    try {
-      setGrade((await api.gradeToday(item.id, picture ? 'picture' : 'teach', text.trim())).grade);
-      setShown(true);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Your answer could not be checked. Try again, or compare it yourself.');
-    } finally {
-      setChecking(false);
-    }
+    late.current = api.gradeToday(item.id, picture ? 'picture' : 'teach', text.trim()).then(
+      (r) => {
+        // Only the words were compared. That is worth reading, but it is no opinion to schedule by.
+        if (r.grade.unchecked) {
+          setNote(r.grade.feedback);
+          return null;
+        }
+        setGrade(r.grade);
+        return r.grade;
+      },
+      (err) => {
+        setError(err instanceof ApiError ? err.message : 'The AI could not check this one. Compare it yourself.');
+        return null;
+      },
+    );
+    void late.current.finally(() => setChecking(false));
   }
-  const finish = (rating: Rating) => onNext({ rating, text: text.trim(), grade: grade ?? undefined });
+  const finish = (rating: Rating) => onNext({ rating, text: text.trim(), grade: grade ?? undefined, late: late.current ?? undefined });
 
   return (
     <>
@@ -278,7 +328,7 @@ function Teach({ item, saving, onNext }: Props) {
           className="quizzing-teach"
           onSubmit={(e) => {
             e.preventDefault();
-            void check();
+            check();
           }}
         >
           <label htmlFor="teach">{picture ? 'Your description' : 'Explain it like a teacher, to somebody who has never heard of it'}</label>
@@ -291,23 +341,19 @@ function Teach({ item, saving, onNext }: Props) {
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
-                void check();
+                check();
               }
             }}
           />
           <div className="ask-actions">
-            <button type="submit" className="btn-lime" disabled={!text.trim() || checking}>
-              {checking ? 'Reading it…' : 'Check my answer'}
+            <button type="submit" className="btn-lime" disabled={!text.trim() || speaking}>
+              {speaking ? 'Finish speaking first' : 'Check my answer'}
             </button>
-            <button type="button" className="btn-ghost" disabled={checking} onClick={() => setShown(true)}>
+            <SpeakButton onText={setText} onBusy={setSpeaking} max={8000} />
+            <button type="button" className="btn-ghost" disabled={speaking} onClick={() => setShown(true)}>
               {text.trim() ? 'Compare it myself' : 'I do not remember, show me'}
             </button>
           </div>
-          {error && (
-            <p role="alert" className="mind-error">
-              {error}
-            </p>
-          )}
         </form>
       ) : (
         <>
@@ -317,7 +363,6 @@ function Teach({ item, saving, onNext }: Props) {
               <p>{text}</p>
             </div>
           )}
-          {grade && <GradeView grade={grade} />}
           <div className="lesson-answer">
             <p className="ask-note">The answer</p>
             {picture?.shows && <p>{picture.shows}</p>}
@@ -328,18 +373,26 @@ function Teach({ item, saving, onNext }: Props) {
               </a>
             )}
           </div>
+          {checking && <Making work="grade" label="The AI is reading your answer. You can go on." />}
+          {grade && <GradeView grade={grade} />}
+          {note && <p className="ask-note" role="status">{note}</p>}
+          {error && (
+            <p role="alert" className="mind-error">
+              {error}
+            </p>
+          )}
           {text.trim() ? (
             <div className="ask-actions" role="group" aria-label="How did it go?">
-              <button type="button" className={had || !grade ? 'btn-lime' : 'btn-ghost'} disabled={saving} onClick={() => finish(grade ? (had ? grade.recommendedRating : 2) : 3)}>
+              <button type="button" className={had || !grade ? 'btn-lime' : 'btn-ghost'} onClick={() => finish(grade ? (had ? grade.recommendedRating : 2) : 3)}>
                 I had it
               </button>
-              <button type="button" className={had || !grade ? 'btn-ghost' : 'btn-lime'} disabled={saving} onClick={() => finish(1)}>
+              <button type="button" className={had || !grade ? 'btn-ghost' : 'btn-lime'} onClick={() => finish(1)}>
                 Not yet, ask me again
               </button>
             </div>
           ) : (
-            <button type="button" className="btn-lime" autoFocus disabled={saving} onClick={() => finish(1)}>
-              {saving ? 'Saving…' : 'Got it, ask me again later'}
+            <button type="button" className="btn-lime" autoFocus onClick={() => finish(1)}>
+              Got it, ask me again later
             </button>
           )}
         </>

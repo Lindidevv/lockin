@@ -65,4 +65,39 @@ describe('today', () => {
     expect((await me('GET', '/api/today')).data.items).toEqual([]);
     expect((await me('POST', '/api/today/review', { id: 'note:nope', rating: 3 })).status).toBe(404);
   });
+
+  it('counts an answer once, however often it is sent', async () => {
+    const { me, age } = await withCards(1);
+    await age(2);
+    const [item] = (await me('GET', '/api/today/items')).data.items;
+    const send = () => me('POST', '/api/today/review', { id: item.id, rating: 3, submission: 'one-answer' });
+    const first = await send();
+    const second = await send();
+    expect(second.data.review.nextDueAt).toBe(first.data.review.nextDueAt);
+    expect((await me('GET', '/api/folders')).data.folders.find((f: any) => f.name === 'Networking').dueCards).toBe(0);
+  });
+
+  it('gathers what keeps going wrong, with what was left out', async () => {
+    const { me, age } = await withCards(2);
+    const id = (await me('GET', '/api/folders')).data.folders.find((f: any) => f.name === 'Networking').id;
+    const card = (await me('GET', `/api/folders/${id}`)).data.cards[0].id;
+    for (let i = 0; i < 2; i++) {
+      await me('POST', '/api/today/review', { id: card, rating: 1, missed: ['the handshake'] });
+      await age(1);
+    }
+    await me('POST', '/api/drill/review', { cardId: card, rating: 2, missed: ['the handshake'] });
+    const { data } = await me('GET', '/api/weak');
+    expect(data.spots).toMatchObject([{ cardId: card, misses: 3, of: 3, missed: ['the handshake'], folderName: 'Networking' }]);
+    expect(data.items).toEqual([]);
+  });
+
+  it('plans back from an exam date', async () => {
+    const { me, folder } = await withCards(4);
+    for (const card of (await me('GET', `/api/folders/${folder.id}`)).data.cards) await me('POST', '/api/today/review', { id: card.id, rating: 3 });
+    expect((await me('PUT', `/api/folders/${folder.id}/exam`, { date: 'soon' })).status).toBe(400);
+    const date = new Date(Date.now() + 20 * DAY).toISOString().slice(0, 10);
+    expect((await me('PUT', `/api/folders/${folder.id}/exam`, { date })).status).toBe(200);
+    expect((await me('GET', '/api/folders')).data.folders.find((f: any) => f.id === folder.id).examAt).toBe(Date.parse(date));
+    expect((await me('PUT', `/api/folders/${folder.id}/exam`, { date: null })).data).toEqual({ examAt: null });
+  });
 });

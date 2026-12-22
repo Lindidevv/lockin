@@ -4,6 +4,7 @@ import { useReducedMotion } from 'motion/react';
 import type { KnowledgeGraph } from '../../shared/graph';
 import type { FolderWithHealth } from '../../shared/types';
 import { useAuth } from '../lib/auth-context';
+import { pageShown } from '../lib/page-shown';
 import type { CortexEngine, Drive, ScreenTopic } from './engine';
 import { GUEST_GRAPH, GUEST_TOPICS, sceneFor } from './model';
 
@@ -75,7 +76,9 @@ export function CortexProvider({ children }: { children: React.ReactNode }) {
     };
     canvas?.addEventListener('webglcontextlost', onLost);
     canvas?.addEventListener('webglcontextrestored', onRestored);
-    void import('./engine')
+    // It is as large as the rest of the site together, so on a slow connection the page comes first.
+    void pageShown()
+      .then(() => import('./engine'))
       .then(async ({ CortexEngine: Engine }) => {
         if (cancelled || !canvasRef.current) return;
         engine = new Engine(canvasRef.current, latest.current.still);

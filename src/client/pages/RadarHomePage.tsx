@@ -13,6 +13,7 @@ import { headline, memoryState, rankTopics, regionOf, STATE_LABEL } from '../cor
 import { REGION_COLOR } from '../cortex/palette';
 import { useCortex } from '../cortex/stage';
 import { useSceneScroll, type SceneStop } from '../cortex/useSceneScroll';
+import { Making } from '../components/Making';
 import { api, ApiError } from '../lib/api';
 import { prepareToday } from '../lib/prepare';
 
@@ -327,6 +328,7 @@ export function RadarHomePage() {
           </button>
         </div>
 
+        {launchingDecay && <Making work="quiz" label="Writing your quiz." />}
         {error && (
           <p role="alert" className="mind-error">
             {error}

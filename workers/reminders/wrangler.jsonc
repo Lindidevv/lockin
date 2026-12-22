@@ -1,0 +1,9 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "lockin-reminders",
+  "main": "index.js",
+  "compatibility_date": "2025-05-01",
+  "workers_dev": false,
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "vars": { "LOCKIN_URL": "https://lockin-359.pages.dev" }
+}

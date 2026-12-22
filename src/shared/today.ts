@@ -21,6 +21,8 @@ export interface Recallable {
   reps: number;
   retrievability: number;
   lastReviewAt: number | null;
+  /** Days until it is about 90% held. Missing on what was never tested. */
+  stability?: number;
   /** Set on a learned note that has no card yet. */
   learnedAt?: number;
 }
@@ -40,8 +42,49 @@ function reasonFor(card: Recallable, now: number): string {
 
 export const isRested = (card: Pick<Recallable, 'lastReviewAt'>, now: number) => !card.lastReviewAt || now - card.lastReviewAt >= REST_MS;
 
+/** Exams still to come. Days are counted from 1970 in the student's own time. */
+export interface Exams {
+  /** The day of the exam, by topic. */
+  days: ReadonlyMap<string, number>;
+  today: number;
+  midnight: number;
+}
+/** Exams may make a day longer, but not endless. */
+const EXAM_EXTRA = 20;
+const EXAM_READY = 0.9;
+
+/** How much of a card would be left on the day of the exam if nothing brought it back before. */
+function heldBy(card: Recallable, day: number, today: number, now: number): number {
+  if (card.reps === 0 || !card.lastReviewAt || !card.stability) return 0;
+  const away = (now - card.lastReviewAt) / DAY_MS + (day - today);
+  return Math.pow(1 + ((19 / 81) * away) / card.stability, -0.5);
+}
+
+/** Today's share of what would not hold until the exam, so none of it is left for the night before. */
+function forExams<T extends Recallable>(all: T[], taken: ReadonlySet<string>, now: number, { days, today, midnight }: Exams): Picked<T>[] {
+  const extra: Picked<T>[] = [];
+  for (const [folderId, day] of [...days].sort((a, b) => a[1] - b[1])) {
+    if (day < today) continue;
+    const topic = all.filter((c) => c.folderId === folderId);
+    const doneToday = topic.filter((c) => c.lastReviewAt !== null && c.lastReviewAt >= midnight).length;
+    const weak = topic
+      .filter((c) => (c.lastReviewAt ?? 0) < midnight)
+      .map((c) => ({ c, held: heldBy(c, day, today, now) }))
+      .filter(({ held }) => held < EXAM_READY)
+      .sort((a, b) => a.held - b.held);
+    const share = Math.ceil((weak.length + doneToday) / Math.max(1, day - today));
+    const already = doneToday + weak.filter(({ c }) => taken.has(c.id)).length;
+    const left = day - today;
+    const reason = left === 0 ? 'Exam today' : `Exam in ${left} day${left === 1 ? '' : 's'}`;
+    const room = Math.min(share - already, EXAM_EXTRA - doneToday, EXAM_EXTRA - extra.length);
+    extra.push(...weak.filter(({ c }) => !taken.has(c.id) && isRested(c, now)).slice(0, Math.max(0, room)).map(({ c }) => ({ ...c, reason })));
+  }
+  return extra;
+}
+
 /** Today's session: what is closest to being forgotten, a few new things, and a change of topic each time. */
-export function pickToday<T extends Recallable>(all: T[], now: number, size = SESSION_SIZE, newCap = Infinity): Picked<T>[] {
+export function pickToday<T extends Recallable>(all: T[], now: number, size = SESSION_SIZE, newCap = Infinity, exams?: Exams): Picked<T>[] {
+  size = Math.max(0, size);
   const open = all
     .filter((c) => isRested(c, now))
     .filter((c) => c.dueAt <= now || c.retrievability <= SLIPPING)
@@ -50,7 +93,8 @@ export function pickToday<T extends Recallable>(all: T[], now: number, size = SE
   const fresh = interleave(open.filter((c) => c.reps === 0)).slice(0, newCap);
   const seenCount = Math.min(seen.length, size - Math.min(fresh.length, NEW_PER_DAY, Math.floor(size / 2)));
   const chosen = [...seen.slice(0, seenCount), ...fresh.slice(0, size - seenCount)];
-  return interleave(chosen).map((c) => ({ ...c, reason: reasonFor(c, now) }));
+  const usual = chosen.map((c) => ({ ...c, reason: reasonFor(c, now) }));
+  return interleave(exams ? [...usual, ...forExams(all, new Set(chosen.map((c) => c.id)), now, exams)] : usual);
 }
 
 const text = z.string().trim().min(1).max(600);

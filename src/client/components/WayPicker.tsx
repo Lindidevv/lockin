@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { inOrder, METHOD_INFO, type Advice, type Method } from '../../shared/path';
 import { api, ApiError } from '../lib/api';
+import { Making } from './Making';
 
 /** Every way to learn one thing, best first. The student has the last word. */
-export function WayPicker({ advice, question, noteId, onBack }: { advice: Advice; question: string; noteId?: string; onBack: () => void }) {
+export function WayPicker({ advice, question, noteId, onBack, onAgain, asking, error: unread }: { advice: Advice; question: string; noteId?: string; onBack: () => void; onAgain: () => void; asking: boolean; error: string | null }) {
   const navigate = useNavigate();
   const [chosen, setChosen] = useState<Method[]>(advice.best);
   const [building, setBuilding] = useState(false);
@@ -35,7 +36,17 @@ export function WayPicker({ advice, question, noteId, onBack }: { advice: Advice
       <p className="ways-top">
         Best way in: <b>{METHOD_INFO[top.method].label.toLowerCase()}</b>. {top.why}
       </p>
-      {advice.by === 'rules' && <p className="ask-note">The AI could not be asked just now, so this is ranked from your wording.</p>}
+      {advice.by === 'rules' &&
+        (asking ? (
+          <Making work="advise" label="Asking the AI again." />
+        ) : (
+          <div className="ask-actions">
+            <p className="ask-note">The AI could not be asked just now, so this is ranked from your wording.</p>
+            <button type="button" className="btn-ghost" onClick={onAgain}>
+              Ask the AI again
+            </button>
+          </div>
+        ))}
       <fieldset>
         <legend>Pick one, or combine several</legend>
         {advice.methods.map((m) => (
@@ -56,16 +67,16 @@ export function WayPicker({ advice, question, noteId, onBack }: { advice: Advice
       </fieldset>
       {plan.length > 1 && <p className="ways-plan">Your lesson: {plan.map((m) => METHOD_INFO[m].label.toLowerCase()).join(', then ')}.</p>}
       <div className="ask-actions">
-        <button type="button" className="btn-lime" disabled={building || plan.length === 0} onClick={() => void build()}>
+        <button type="button" className="btn-lime" disabled={building || asking || plan.length === 0} onClick={() => void build()}>
           {building ? 'Starting…' : 'Build my lesson'}
         </button>
         <button type="button" className="btn-ghost" onClick={onBack}>
           Change the question
         </button>
       </div>
-      {error && (
+      {(error ?? unread) && (
         <p role="alert" className="mind-error">
-          {error}
+          {error ?? unread}
         </p>
       )}
     </section>

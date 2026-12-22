@@ -2,6 +2,8 @@ import type { RecallGrade } from '../lib/api';
 
 /** What came back from an explanation: the score, what was left out, and one question to chew on. */
 export function GradeView({ grade, before }: { grade: RecallGrade; before?: number | null }) {
+  // A count of matching words is not a score.
+  if (grade.unchecked) return <p role="status" className="ask-note">{grade.feedback}</p>;
   const change = before === null || before === undefined ? 0 : grade.score - before;
   return (
     <div className="grade" role="status">

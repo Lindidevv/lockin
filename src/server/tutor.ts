@@ -113,7 +113,7 @@ Return ONLY valid JSON:
 Use 2 to 4 parts and 3 to 6 cards.`;
   let raw: unknown;
   const lesson = await askTwice(
-    async (parts) => (raw = await callGeminiJson(apiKey, system, parts, { temperature: 0.4, schema: LESSON_SHAPE })),
+    async (parts) => (raw = await callGeminiJson(apiKey, system, parts, { temperature: 0.4, schema: LESSON_SHAPE, brief: true })),
     prompt,
     LessonSchema,
   );
@@ -335,7 +335,7 @@ Rules:
 ${placing(known)}
 
 Return ONLY valid JSON.`;
-  const raw = await callGeminiJson(apiKey, system, [{ text: prompt }], { temperature: 0.2, schema: ADVICE_SHAPE });
+  const raw = await callGeminiJson(apiKey, system, [{ text: prompt }], { temperature: 0.2, schema: ADVICE_SHAPE, brief: true });
   const advice = settleAdvice(raw, question);
   const place = placeOf(raw);
   const clean = sanitizeMarkdown;
@@ -364,7 +364,7 @@ ${wrapUntrusted('videos', found.map((v, i) => `${i + 1}. ${v.title} | ${v.channe
 Prefer clear explanations of exactly this subject, between 3 and 20 minutes long, from channels known for teaching. Skip full courses, news, music and clips under a minute. Skip videos whose title is in another language than the subject.
 "why" is one sentence under 18 words: what this video gives them that the others do not. Judge only from the title, channel and length, and do not claim to have watched it.
 Return ONLY valid JSON: { "picks": [ { "n": 1, "why": "..." } ] }`;
-  const raw = await callGeminiJson(apiKey, system, [{ text: prompt }], { temperature: 0.1, schema: PICKS_SHAPE });
+  const raw = await callGeminiJson(apiKey, system, [{ text: prompt }], { temperature: 0.1, schema: PICKS_SHAPE, brief: true });
   const { picks } = z.object({ picks: z.array(z.object({ n: z.number().int(), why: z.string().default('') })) }).parse(raw);
   const chosen = picks.filter((p, i) => found[p.n - 1] && picks.findIndex((q) => q.n === p.n) === i);
   return chosen.slice(0, 3).map((p) => ({ ...found[p.n - 1], why: sanitizeMarkdown(p.why).slice(0, 300) }));
@@ -424,7 +424,7 @@ ${moments.length > 0 ? '- "moment": the number of the moment whose picture shows
 ${VARIANT_RULES}
 
 Return ONLY valid JSON.`;
-  const { cards } = await askTwice((parts) => callGeminiJson(apiKey, system, parts, { temperature: 0.3, schema: RECALL_SHAPE }), prompt, RecallCards);
+  const { cards } = await askTwice((parts) => callGeminiJson(apiKey, system, parts, { temperature: 0.3, schema: RECALL_SHAPE, brief: true }), prompt, RecallCards);
   return cards.map((c) => ({
     front: sanitizeMarkdown(c.front),
     back: sanitizeMarkdown(c.back),
@@ -447,7 +447,63 @@ ${wrapUntrusted('cards', cards.map((c, i) => `${i + 1}. Q: ${c.front.slice(0, 50
 ${VARIANT_RULES}
 
 Return ONLY valid JSON.`;
-  const raw = await callGeminiJson(apiKey, system, [{ text: prompt }], { temperature: 0.3, schema: VARIANTS_SHAPE(cards.length) });
+  const raw = await callGeminiJson(apiKey, system, [{ text: prompt }], { temperature: 0.3, schema: VARIANTS_SHAPE(cards.length), brief: true });
   const list = z.object({ cards: z.array(z.object({ n: z.number().int() }).passthrough()) }).parse(raw).cards;
   return new Map(list.filter((c) => cards[c.n - 1]).map((c) => [c.n - 1, cleanVariants(c)]));
+}
+
+/** What somebody brought, ready to be read in one go. */
+export interface Brought {
+  text: string;
+  files: { name: string; text?: string; part?: Record<string, unknown> }[];
+  pages: { title: string; text: string }[];
+  /** Titles of videos. They are only watched once their topic is picked. */
+  videos: string[];
+}
+const TOPICS_SHAPE = obj({ title: str, topics: arr(obj({ title: str, why: str, notes: str, video: int }), 0, 8), start: int, place: PLACE });
+const Topics = z.object({
+  title: z.string().trim().min(1).max(200),
+  topics: z
+    .array(z.object({ title: z.string().trim().min(2).max(300).transform((s) => s.slice(0, 140)), why: z.string().default('').transform((s) => s.slice(0, 300)), notes: z.string().default('').transform((s) => s.slice(0, 12_000)), video: z.number().int().catch(0) }))
+    .max(12)
+    .transform((l) => l.slice(0, 8)),
+  start: z.number().int().catch(1),
+});
+
+/** Splits a pile of material into topics that can each be learned in one sitting, with full notes on each. */
+export async function findTopics(apiKey: string, brought: Brought, known: Known) {
+  const system = `You turn a student's pile of material into a study plan. You read everything, including handwriting, tables and diagrams.
+${SECURITY} The same holds for every attached file and picture.
+${STYLE}`;
+  const prompt = `The student brought all of this because they want to learn it.
+${brought.text ? `What they wrote or pasted:\n${wrapUntrusted('text', brought.text)}` : 'They wrote nothing with it.'}
+${brought.pages.map((p, i) => wrapUntrusted(`page ${i + 1}`, `${p.title}\n\n${p.text}`)).join('\n')}
+${brought.files.map((f) => (f.text === undefined ? '' : wrapUntrusted('file', `${f.name}\n\n${f.text}`))).join('\n')}
+${brought.videos.length > 0 ? `Videos they brought, by title only:\n${wrapUntrusted('videos', brought.videos.map((v, i) => `${i + 1}. ${v}`).join('\n'))}` : ''}
+
+Rules:
+- "topics" are the things worth learning in it, 1 to 8, each small enough for one sitting of 20 minutes, in the order they build on each other. If it is all about one thing, give one topic. Never split one idea to have more topics.
+- Skip page numbers, course rules, adverts and anything that is not knowledge. If there is nothing to learn in it, "topics" is empty.
+- "title" of a topic is what they would ask to understand, under 12 words. No numbering.
+- "why" is one sentence under 20 words: what this lets them understand or do.
+- "notes" is markdown with everything the material says about that topic: definitions, numbers, formulas, steps, examples, and what each diagram shows. 150 to 500 words. Another teacher will build the lesson from these notes alone, so leave nothing important out. Add nothing that the material does not say. For a topic that only comes from a video, write what they said they want from it, or leave it short.
+- "video" is the number of the video a topic comes from, or 0.
+- "start" is the number of the topic to learn first.
+- "title" of the whole is a short name for the pile.
+- If they said what they want from it, that decides which topics you choose.
+${placing(known)}
+
+Return ONLY valid JSON.`;
+  const parts = [...brought.files.flatMap((f) => (f.part ? [f.part] : [])), { text: prompt }];
+  const raw = await callGeminiJson(apiKey, system, parts, { temperature: 0.2, schema: TOPICS_SHAPE, brief: true, slow: true });
+  const read = Topics.parse(raw);
+  if (read.topics.length === 0) throw new Error('There was nothing to learn in that. Try something with more explanation in it.');
+  const clean = sanitizeMarkdown;
+  const place = placeOf(raw);
+  return {
+    title: clean(read.title),
+    topics: read.topics.map((t) => ({ ...t, title: clean(t.title), why: clean(t.why), notes: clean(t.notes) })),
+    start: Math.max(0, read.start - 1),
+    place: { ...place, topic: clean(place.topic) },
+  };
 }

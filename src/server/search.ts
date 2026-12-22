@@ -15,6 +15,8 @@ const COMMON = new Set(
     'dhe per nga qe eshte jane si cka pse kur ku nje me te ne se').split(' '),
 );
 const PASSAGE = 1500;
+/** The note the lesson is about is read almost whole. */
+const MAIN_PASSAGE = 6000;
 
 /** Letters without their marks, so "për" and "per" count as the same common word. */
 const plain = (word: string) => word.normalize('NFD').replace(/\p{M}/gu, '');
@@ -32,20 +34,20 @@ export function searchTerms(question: string): string[] {
 }
 
 /** The stretch of a note where the most different search words appear close together. */
-export function bestPassage(text: string, terms: string[]): string {
-  if (text.length <= PASSAGE) return text;
+export function bestPassage(text: string, terms: string[], size = PASSAGE): string {
+  if (text.length <= size) return text;
   const low = text.toLowerCase();
   let best = 0;
   let bestScore = -1;
-  for (let at = 0; at < text.length; at += PASSAGE / 3) {
-    const slice = low.slice(at, at + PASSAGE);
+  for (let at = 0; at < text.length; at += size / 3) {
+    const slice = low.slice(at, at + size);
     const score = terms.filter((t) => slice.includes(t)).length;
     if (score > bestScore) {
       bestScore = score;
       best = at;
     }
   }
-  return text.slice(best, best + PASSAGE);
+  return text.slice(best, best + size);
 }
 
 /**
@@ -103,5 +105,5 @@ export async function findPassages(
     .where(and(eq(notes.userId, userId), inArray(notes.id, ids)));
   return rows
     .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))
-    .map(({ contentMd, ...r }) => ({ ...r, text: bestPassage(withoutFrontmatter(contentMd), terms) }));
+    .map(({ contentMd, ...r }) => ({ ...r, text: bestPassage(withoutFrontmatter(contentMd), terms, r.id === opts.noteId ? MAIN_PASSAGE : PASSAGE) }));
 }

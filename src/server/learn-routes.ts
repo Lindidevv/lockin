@@ -21,9 +21,13 @@ import { pathAsNote, PathSchema, type Method } from '../shared/path';
 import type { SafeUser } from '../shared/types';
 import { randomId } from './crypto';
 import { gradeRecallAnswer, sanitizeMarkdown } from './gemini';
+import { CheckedSchema } from '../shared/second-look';
 import { commitQuota, refundQuota, reserveQuota, type QuotaAction } from './quota';
 import { registerPathRoutes } from './path-routes';
 import { findPassages } from './search';
+import { registerBringRoutes } from './bring-routes';
+import { registerReminderRoutes } from './reminder-routes';
+import { registerSecondLookRoutes } from './second-look-routes';
 import { registerTodayRoutes } from './today-routes';
 import { writeAnatomy, writeCards, writeGame, writeLesson, type Known } from './tutor';
 import type { AppDatabase, AppVariables, Env } from './types';
@@ -57,10 +61,13 @@ const Sources = z
 const saved = SavedSchema.optional().catch(undefined);
 /** The explanation that scored highest so far, as it was put in the note. */
 const Best = z.object({ score: z.number(), words: z.string() });
-const StoredLesson = LessonSchema.extend({ sources: Sources, saved, best: Best.optional().catch(undefined) });
-const StoredGame = z.object({ spec: GameSpecSchema, sources: Sources, saved });
-const StoredAnatomy = z.object({ spec: AnatomySchema, sources: Sources, saved });
-const StoredPath = PathSchema.extend({ sources: Sources, saved });
+const checked = CheckedSchema.optional().catch(undefined);
+/** The note it was asked from, which its own note is not. */
+const aboutNoteId = z.string().optional().catch(undefined);
+const StoredLesson = LessonSchema.extend({ sources: Sources, saved, aboutNoteId, checked, best: Best.optional().catch(undefined) });
+const StoredGame = z.object({ spec: GameSpecSchema, sources: Sources, saved, aboutNoteId, checked });
+const StoredAnatomy = z.object({ spec: AnatomySchema, sources: Sources, saved, aboutNoteId, checked });
+const StoredPath = PathSchema.extend({ sources: Sources, saved, checked });
 
 /** Reads back something saved. Null when the saved data is damaged or from an older shape. */
 export function readBody(row: { kind: string; bodyJson: string }) {
@@ -166,7 +173,7 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
       await commitQuota(db, user.id, jobId);
       return grade;
     }
-    return { ...grade, feedback: `${grade.feedback} Today's AI checks are used up, so this only compared words.` };
+    return { ...grade, feedback: "Today's AI checks are used up, so only the words were compared. Compare it with the answer yourself." };
   }
 
   async function load(c: Ctx) {
@@ -194,7 +201,7 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
   async function save(
     db: AppDatabase,
     userId: string,
-    made: { kind: LearnKind; title: string; question: string; body: object; sources: LessonSource[]; place: Place; learned: string[]; fromId?: string },
+    made: { kind: LearnKind; title: string; question: string; body: object; sources: LessonSource[]; place: Place; learned: string[]; fromId?: string; aboutNoteId?: string },
   ) {
     const { kind, question, body, sources, place } = made;
     const id = randomId(ID_PREFIX[kind]);
@@ -222,7 +229,7 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
       links: [...sources.map((s) => s.title), ...related],
     });
     const filed: Saved | undefined = note ? { noteId: note.id, folderId: folder.id, folderName: folder.name, related } : undefined;
-    const row = { id, userId, kind, title, question, bodyJson: JSON.stringify({ ...body, saved: filed }), createdAt: Date.now() };
+    const row = { id, userId, kind, title, question, bodyJson: JSON.stringify({ ...body, saved: filed, aboutNoteId: made.fromId ? undefined : made.aboutNoteId }), createdAt: Date.now() };
     await db.insert(lessons).values(row);
     if (parent?.kind === 'path' && kind !== 'path') {
       // Written in place, because two pieces of one path can be finished at the same moment.
@@ -235,7 +242,10 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
   }
 
   const paths = registerPathRoutes(app, { requireUser, withAi, load, known, save, tokenOwner });
-  registerTodayRoutes(app, { requireUser, withAi, check });
+  registerSecondLookRoutes(app, { tokenOwner });
+  const { waiting } = registerTodayRoutes(app, { requireUser, withAi, check });
+  registerReminderRoutes(app, { requireUser, waiting });
+  registerBringRoutes(app, { requireUser, withAi, load, known, save, tokenOwner });
 
   app.post('/api/lessons', async (c) => {
     if (!requireUser(c)) return c.json({ error: 'Unauthorized' }, 401);
@@ -243,9 +253,9 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
     if (!ask.success) return c.json({ error: 'Ask a question of 3 to 500 characters.' }, 400);
     const { question, noteId, fromId } = ask.data;
     return withAi(c, 'quiz_gen', async (apiKey, db, userId) => {
-      const [passages, k] = [await findPassages(db, userId, question, { noteId }), await known(db, userId)];
+      const [passages, k] = await Promise.all([findPassages(db, userId, question, { noteId }), known(db, userId)]);
       const { body, place } = await writeLesson(apiKey, question, passages, k);
-      const about = await save(db, userId, { kind: 'lesson', title: body.title, question, body, sources: body.sources, place, learned: k.learned, fromId });
+      const about = await save(db, userId, { kind: 'lesson', title: body.title, question, body, sources: body.sources, place, learned: k.learned, fromId, aboutNoteId: noteId });
       return { lesson: { ...body, ...about } };
     });
   });
@@ -261,10 +271,10 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
       if (!ask.success) return c.json({ error: 'Name a topic of 3 to 500 characters.' }, 400);
       const { question, noteId, fromId } = ask.data;
       return withAi(c, 'quiz_gen', async (apiKey, db, userId) => {
-        const [passages, k] = [await findPassages(db, userId, question, { noteId, limit: 6 }), await known(db, userId)];
+        const [passages, k] = await Promise.all([findPassages(db, userId, question, { noteId, limit: 6 }), known(db, userId)]);
         const { spec, place } = await write(apiKey, question, passages, k);
         const sources: LessonSource[] = passages.filter((_, i) => place.used?.includes(i + 1) ?? true).map(({ text: _text, ...s }) => s);
-        const about = await save(db, userId, { kind, title: spec.title, question, body: { spec, sources }, sources, place, learned: k.learned, fromId });
+        const about = await save(db, userId, { kind, title: spec.title, question, body: { spec, sources }, sources, place, learned: k.learned, fromId, aboutNoteId: noteId });
         return { [kind]: { spec, sources, ...about } };
       });
     });
@@ -418,14 +428,14 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
       userAnswer: given.data.answer,
     });
     const db = c.get('db');
-    const better = grade.score >= 60 && grade.score >= (body.best?.score ?? 0);
+    const better = !grade.unchecked && grade.score >= 60 && grade.score >= (body.best?.score ?? 0);
     const note = body.saved && better ? await repo.getNote(db, row.userId, body.saved.noteId) : null;
     const words = sanitizeMarkdown(given.data.answer);
     const contentMd = note && withOwnWords(note.contentMd, words, body.best?.words);
     if (note && contentMd) {
       await db
         .update(lessons)
-        .set({ bodyJson: JSON.stringify({ ...body, best: { score: grade.score, words } }) })
+        .set({ bodyJson: sql`json_set(${lessons.bodyJson}, '$.best', json(${JSON.stringify({ score: grade.score, words })}))` })
         .where(and(eq(lessons.userId, row.userId), eq(lessons.id, row.id)));
       await repo.upsertNote(db, row.userId, { id: note.id, folderId: note.folderId, authorType: note.authorType, title: note.title, contentMd });
     }

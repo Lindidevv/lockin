@@ -57,3 +57,16 @@ describe('offline', () => {
     expect(await visit('cors', 'https://x.test/api/radar')).toBe('left alone');
   });
 });
+
+describe('opening the app again', () => {
+  const page = () => new Response('<html>', { headers: { 'Content-Type': 'text/html' } });
+  it('keeps files named after their content, but never the page or a missing file', async () => {
+    const { startApi } = await import('./helpers/api');
+    const { request } = startApi({
+      ASSETS: { fetch: async (r: Request) => (new URL(r.url).pathname === '/assets/a-1.js' ? new Response('js', { headers: { 'Content-Type': 'text/javascript' } }) : page()) } as unknown as Fetcher,
+    });
+    expect((await request('/assets/a-1.js')).headers.get('Cache-Control')).toContain('immutable');
+    expect((await request('/assets/gone.js')).headers.get('Cache-Control')).toBeNull();
+    expect((await request('/')).headers.get('Cache-Control')).toBeNull();
+  });
+});

@@ -107,7 +107,7 @@ export function registerPathRoutes(app: LearnApp, { requireUser, tokenOwner, wit
     const mine = (advice: Advice): Advice =>
       videoId ? { ...advice, videoId, title: advice.by === 'rules' ? question.slice(0, 140) : advice.title, best: [...new Set<Advice['best'][number]>(['video', ...advice.best])] } : advice;
     const res = await withAi(c, 'note_verify', async (apiKey, db, userId) => {
-      const [passages, k] = [await findPassages(db, userId, question, { noteId: ask.data.noteId, limit: 6 }), await known(db, userId)];
+      const [passages, k] = await Promise.all([findPassages(db, userId, question, { noteId: ask.data.noteId, limit: 6 }), known(db, userId)]);
       return { advice: mine(await adviseMethods(apiKey, question, passages, k)) };
     });
     // Choosing how to learn must never stop someone from learning.

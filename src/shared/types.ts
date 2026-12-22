@@ -34,6 +34,8 @@ export interface FolderWithHealth {
   name: string;
   domain: DomainId;
   description: string;
+  /** The day of the exam, at midnight UTC. */
+  examAt?: number | null;
   lastReviewedAt: number | null;
   createdAt: number;
   updatedAt: number;

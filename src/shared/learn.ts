@@ -3,6 +3,7 @@ import type { AnatomySpec } from './anatomy';
 import { DOMAIN_IDS } from './brand';
 import type { GameSpec } from './game';
 import type { PathBody } from './path';
+import type { Checked } from './second-look';
 
 const ProposedCard = z.object({ frontMd: z.string().min(3).max(2000), backMd: z.string().min(3).max(4000) });
 export const ProposedCards = z.object({ cards: z.array(ProposedCard).max(12) });
@@ -64,6 +65,7 @@ interface Made {
   question: string;
   createdAt: number;
   saved?: Saved;
+  checked?: Checked;
 }
 export type LessonDTO = LessonBody & Made;
 export interface GameDTO extends Made {

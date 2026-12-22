@@ -1,8 +1,38 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { canSpeak, chooseSpeechLang, chosenSpeechLang, SPEECH_LANGS } from '../lib/use-speech';
 import { Check, Copy, KeyRound, Shield, Terminal, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { HomeScreenHint } from '../components/HomeScreenHint';
+import { Reminder } from '../components/Reminder';
 import { useAuth } from '../lib/auth-context';
+
+/** Speech is recognised in one language at a time, and the browser's own is often not the one somebody studies in. */
+function SpeechLanguage() {
+  const [lang, setLang] = useState(chosenSpeechLang);
+  if (!canSpeak()) return null;
+  return (
+    <section className="rounded-2xl border border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 space-y-3">
+      <h2 className="font-display text-lg">Speaking your answers</h2>
+      <label className="explain-topic">
+        The language you speak
+        <select
+          value={lang}
+          onChange={(e) => {
+            setLang(e.target.value);
+            chooseSpeechLang(e.target.value);
+          }}
+        >
+          <option value="">Same as this browser</option>
+          {SPEECH_LANGS.map(([code, name]) => (
+            <option key={code} value={code}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+    </section>
+  );
+}
 
 export function SettingsPage() {
   const { user, setUser } = useAuth();
@@ -70,6 +100,8 @@ export function SettingsPage() {
       )}
 
       <HomeScreenHint />
+      <Reminder />
+      <SpeechLanguage />
 
       {/* FSRS Preferences */}
       <form

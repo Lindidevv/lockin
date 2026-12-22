@@ -37,6 +37,7 @@ import {
   watchVideoWithGemini,
 } from './gemini';
 import { commitQuota, getDailyQuotaUsage, refundQuota, reserveQuota } from './quota';
+import { MissedPoints } from './today-routes';
 import { registerLearnRoutes } from './learn-routes';
 import { watchAndRemember } from './videos';
 import { seedStarterWorkspace } from './seed-starter';
@@ -56,6 +57,13 @@ async function untilDone(c: { executionCtx: { waitUntil(p: Promise<unknown>): vo
     // Outside a worker there is no context to hold on to.
   }
   return job;
+}
+
+/** Files whose name changes with their content never need asking about again. A missing file answers with the page itself, which must not be kept. */
+function keepFor(path: string, file: Response): string | null {
+  if (file.status !== 200 || (file.headers.get('Content-Type') ?? '').includes('text/html')) return null;
+  if (path.startsWith('/assets/')) return 'public, max-age=31536000, immutable';
+  return /^\/cortex[\w.-]*$/.test(path) ? 'public, max-age=86400, stale-while-revalidate=604800' : null;
 }
 
 export function createApp() {
@@ -460,6 +468,16 @@ export function createApp() {
     const ok = await repo.deleteFolder(c.get('db'), auth.user.id, c.req.param('id'));
     if (!ok) return c.json({ error: 'Folder not found' }, 404);
     return c.json({ ok: true });
+  });
+
+  app.put('/api/folders/:id/exam', async (c) => {
+    const auth = requireUser(c);
+    if (!auth) return c.json({ error: 'Unauthorized' }, 401);
+    const parsed = z.object({ date: z.string().date().nullable() }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Pick a date.' }, 400);
+    const examAt = parsed.data.date ? Date.parse(parsed.data.date) : null;
+    const changed = await c.get('db').update(schema.folders).set({ examAt }).where(and(eq(schema.folders.userId, auth.user.id), eq(schema.folders.id, c.req.param('id')))).returning({ id: schema.folders.id });
+    return changed.length ? c.json({ examAt }) : c.json({ error: 'Folder not found' }, 404);
   });
 
   const NoteUpsertSchema = z.object({
@@ -1197,6 +1215,8 @@ export function createApp() {
         userAnswerText: z.string().max(4000).optional(),
         aiScore: z.number().int().min(0).max(100).optional(),
         aiFeedback: z.string().max(1000).optional(),
+        missed: MissedPoints,
+        submission: z.string().max(64).optional(),
         durationMs: z.number().int().min(0).transform((ms) => Math.min(ms, 600_000)).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
@@ -1361,6 +1381,17 @@ export function createApp() {
     const { apiKey } = await resolveGeminiKey(c.env, auth.rawUser);
     const responseMap = new Map(parsed.data.responses.map((r) => [r.questionId, r]));
     const gradedAnswers: QuizAnswer[] = [];
+    // Read all at once, because one after another a long quiz takes a minute.
+    const written = new Map(
+      await Promise.all(
+        quiz.questions
+          .filter((q) => !(q.type === 'mcq' && typeof q.correctOptionIndex === 'number'))
+          .map(async (q) => {
+            const grade = await gradeRecallAnswer({ apiKey, prompt: q.prompt, modelAnswer: q.modelAnswer, expectedKeyPoints: q.expectedKeyPoints, userAnswer: responseMap.get(q.id)?.userAnswer ?? '' });
+            return [q.id, grade] as const;
+          }),
+      ),
+    );
 
     for (const q of quiz.questions) {
       const resp = responseMap.get(q.id);
@@ -1387,13 +1418,7 @@ export function createApp() {
           });
         }
       } else {
-        const graded = await gradeRecallAnswer({
-          apiKey,
-          prompt: q.prompt,
-          modelAnswer: q.modelAnswer,
-          expectedKeyPoints: q.expectedKeyPoints,
-          userAnswer: resp?.userAnswer ?? '',
-        });
+        const graded = written.get(q.id)!;
         gradedAnswers.push({
           questionId: q.id,
           userAnswer: resp?.userAnswer ?? '',
@@ -1408,8 +1433,8 @@ export function createApp() {
             cardId: q.cardId,
             rating: mapQuizScoreToRating(graded.score),
             userAnswerText: resp?.userAnswer ?? '',
-            aiScore: graded.score,
-            aiFeedback: graded.feedback,
+            // Comparing words is no opinion, so it is not remembered as one.
+            ...(!graded.unchecked && { aiScore: graded.score, aiFeedback: graded.feedback, missed: graded.missedPoints }),
           });
         }
       }
@@ -1643,7 +1668,12 @@ export function createApp() {
   // Fallback to Cloudflare Static Assets (SPA)
   app.all('*', async (c) => {
     if (c.env.ASSETS) {
-      return c.env.ASSETS.fetch(c.req.raw);
+      const file = await c.env.ASSETS.fetch(c.req.raw);
+      const keep = keepFor(c.req.path, file);
+      if (!keep) return file;
+      const kept = new Response(file.body, file);
+      kept.headers.set('Cache-Control', keep);
+      return kept;
     }
     return c.text('LOCKIN API Worker running. Start Vite dev server for UI.', 200);
   });

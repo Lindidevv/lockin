@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { LogOut, Pause, Play, Settings } from 'lucide-react';
 import { LockinWordmark } from '../components/LockinMascot';
@@ -32,7 +32,7 @@ export function AppLayout() {
   const cortex = useCortex();
   const isHome = /^\/app\/?$/.test(pathname);
   const isWide = isHome || pathname.startsWith('/app/knowledge');
-  const isDrill = pathname.startsWith('/app/drill') || pathname.startsWith('/app/today');
+  const isDrill = pathname.startsWith('/app/drill') || pathname.startsWith('/app/today') || pathname.startsWith('/app/weak');
   const calm = user?.theme === 'studio';
   const [crossing, setCrossing] = useState(() => isHome && !calm && !hasCrossed());
 
@@ -120,7 +120,9 @@ export function AppLayout() {
         </header>
       )}
       <main id="content" className={isWide ? 'realm-home' : 'realm-page'}>
-        <Outlet />
+        <Suspense fallback={null}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   );

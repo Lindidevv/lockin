@@ -107,6 +107,7 @@ export const repo = {
         name: f.name,
         domain: (f.domain as DomainId) || 'other',
         description: f.description,
+        examAt: f.examAt,
         lastReviewedAt: f.lastReviewedAt,
         createdAt: f.createdAt,
         updatedAt: f.updatedAt,
@@ -402,11 +403,12 @@ export const repo = {
   async listCards(
     db: AppDatabase,
     userId: string,
-    opts?: { folderId?: string; noteId?: string; status?: CardDTO['status'][]; dueOnly?: boolean; limit?: number },
+    opts?: { folderId?: string; folderIds?: string[]; noteId?: string; status?: CardDTO['status'][]; dueOnly?: boolean; limit?: number },
     nowMs = Date.now(),
   ): Promise<CardDTO[]> {
     const conditions = [eq(cards.userId, userId)];
     if (opts?.folderId) conditions.push(eq(cards.folderId, opts.folderId));
+    if (opts?.folderIds) conditions.push(inArray(cards.folderId, opts.folderIds));
     if (opts?.noteId) conditions.push(eq(cards.noteId, opts.noteId));
     if (opts?.status && opts.status.length > 0) conditions.push(inArray(cards.status, opts.status));
     if (opts?.dueOnly) conditions.push(lte(cards.dueAt, nowMs));
@@ -727,6 +729,8 @@ export const repo = {
       userAnswerText?: string;
       aiScore?: number;
       aiFeedback?: string;
+      missed?: string[];
+      submission?: string;
       durationMs?: number;
     },
     nowMs = Date.now(),
@@ -739,10 +743,17 @@ export const repo = {
     const card = found[0];
     if (!card) return null;
 
+    if (input.submission) {
+      const [saved] = await db.select({ id: reviewLogs.id }).from(reviewLogs).where(and(eq(reviewLogs.userId, userId), eq(reviewLogs.submission, input.submission))).limit(1);
+      if (saved)
+        return { cardId: card.id, nextDueAt: card.dueAt, scheduledDays: card.scheduledDays, stability: card.stability, isLeech: card.status === 'leech', retrievabilityAfter: computeRetrievabilityPct(card, nowMs) };
+    }
+
     const next = scheduleCardReview(card, input.rating, nowMs);
     const nextStatus = next.isLeech ? 'leech' : 'active';
 
-    await db
+    // All or nothing, so an answer that has to be sent again is never half saved.
+    const setCard = db
       .update(cards)
       .set({
         status: nextStatus,
@@ -759,12 +770,12 @@ export const repo = {
       })
       .where(and(eq(cards.userId, userId), eq(cards.id, card.id)));
 
-    await db
+    const setFolder = db
       .update(folders)
       .set({ lastReviewedAt: nowMs, updatedAt: nowMs })
       .where(and(eq(folders.userId, userId), eq(folders.id, card.folderId)));
 
-    await db.insert(reviewLogs).values({
+    const addLog = db.insert(reviewLogs).values({
       id: randomId('rev'),
       userId,
       cardId: card.id,
@@ -774,8 +785,11 @@ export const repo = {
       aiScore: input.aiScore ?? null,
       aiFeedback: input.aiFeedback ?? null,
       durationMs: input.durationMs ?? 0,
+      missedJson: input.missed?.length ? JSON.stringify(input.missed) : '',
+      submission: input.submission ?? null,
       reviewedAt: nowMs,
     });
+    await db.batch([addLog, setCard, setFolder]);
 
     return {
       cardId: card.id,

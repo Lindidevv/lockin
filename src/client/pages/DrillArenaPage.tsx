@@ -3,10 +3,15 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion, useReducedMotion } from 'motion/react';
 import { ArrowLeft, ExternalLink, Sparkles, Zap } from 'lucide-react';
 import type { CardDTO } from '../../shared/types';
+import { SpeakButton } from '../components/SpeakButton';
+import { Making } from '../components/Making';
+import { LateChecks } from '../components/LateChecks';
 import { MarkdownView } from '../components/MarkdownView';
 import { MasteryStamp } from '../components/MasteryStamp';
+import { Unsaved } from '../components/Unsaved';
 import { useCortex } from '../cortex/stage';
-import { api, ApiError } from '../lib/api';
+import { api, ApiError, type RecallGrade } from '../lib/api';
+import { useSaves } from '../lib/use-saves';
 
 function formatTimestamp(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -45,15 +50,14 @@ export function DrillArenaPage() {
   const [revealed, setRevealed] = useState(false);
   const [userAnswer, setUserAnswer] = useState('');
   const [grading, setGrading] = useState(false);
-  const [aiGrade, setAiGrade] = useState<{
-    score: number;
-    passed: boolean;
-    recommendedRating: 1 | 2 | 3 | 4;
-    feedback: string;
-    missedPoints: string[];
-  } | null>(null);
+  const [aiGrade, setAiGrade] = useState<RecallGrade | null>(null);
   const [reviewedCount, setReviewedCount] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
+  const { saves, failed } = useSaves();
+  const [speaking, setSpeaking] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [lateChecks, setLateChecks] = useState<{ id: string; front: string; grade: RecallGrade }[]>([]);
+  const [unsaved, setUnsaved] = useState(0);
+  const late = useRef<Promise<RecallGrade | null> | null>(null);
   const [reexplaining, setReexplaining] = useState(false);
   const [reexplainNote, setReexplainNote] = useState<string | null>(null);
   const startedAtRef = useRef<number>(Date.now());
@@ -73,6 +77,7 @@ export function DrillArenaPage() {
       setLesson(null);
       setCertain({ said: 0, right: 0 });
       setReviewedCount(0);
+      setLateChecks([]);
       setRevealed(false);
       setUserAnswer('');
       setAiGrade(null);
@@ -99,68 +104,79 @@ export function DrillArenaPage() {
   const hideTopic = choices.length > 0 && !sorted && !revealed;
   const isDone = !loading && queue.length > 0 && idx >= queue.length;
 
-  const handleGrade = useCallback(async () => {
-    if (!current || !userAnswer.trim() || grading) return;
+  /** The answer is shown at once. The AI's opinion joins it when it is ready. */
+  const handleGrade = useCallback(() => {
+    if (!current || !userAnswer.trim() || revealed || speaking) return;
     setGrading(true);
     setError(null);
+    setRevealed(true);
     const asked = idxRef.current;
-    try {
-      const res = await api.gradeDrill(current.id, userAnswer.trim());
-      if (idxRef.current !== asked) return;
-      setAiGrade(res.grade);
-      setRevealed(true);
-    } catch (err) {
-      if (idxRef.current === asked) setError(err instanceof ApiError ? err.message : 'Your answer could not be checked. Press Space to see it.');
-    } finally {
-      setGrading(false);
-    }
-  }, [current, userAnswer, grading]);
+    late.current = api.gradeDrill(current.id, userAnswer.trim()).then(
+      (res) => {
+        // Only the words were compared. That is worth reading, but it is no opinion.
+        if (res.grade.unchecked) {
+          if (idxRef.current === asked) setNote(res.grade.feedback);
+          return null;
+        }
+        if (idxRef.current === asked) setAiGrade(res.grade);
+        return res.grade;
+      },
+      (err) => {
+        if (idxRef.current === asked) setError(err instanceof ApiError ? err.message : 'The AI could not check this one. Compare it yourself.');
+        return null;
+      },
+    );
+    void late.current.finally(() => idxRef.current === asked && setGrading(false));
+  }, [current, userAnswer, revealed, speaking]);
 
   const handleRate = useCallback(
-    async (rating: 1 | 2 | 3 | 4) => {
-      if (!current || submitting) return;
-      setSubmitting(true);
+    (rating: 1 | 2 | 3 | 4) => {
+      if (!current) return;
       setError(null);
-      try {
-        if (!current.again) {
-          await api.submitReview({
-            cardId: current.id,
-            rating,
-            userAnswerText: userAnswer.trim() || undefined,
-            aiScore: aiGrade?.score,
-            aiFeedback: aiGrade?.feedback,
-            durationMs: Math.min(600_000, Date.now() - startedAtRef.current),
-          });
-          setReviewedCount((c) => c + 1);
-          if (sure === 'certain') setCertain((c) => ({ said: c.said + 1, right: c.right + (rating >= 3 ? 1 : 0) }));
-        }
-        cortex.fire((rating - 1) / 3);
-        if (rating === 1) setQueue((prev) => [...prev, { ...current, again: true }]);
-        setLesson(
-          rating === 1 && sure === 'certain'
-            ? 'You were certain and it was wrong. Those corrections stick best, so this card comes back before you finish.'
-            : rating === 1
-              ? 'That one comes back before you finish.'
-              : sure === 'guess' && rating >= 3
-                ? 'You called that a guess and got it. You know more than you think.'
-                : null,
-        );
-        setSure(null);
-        setSorted(null);
-        setIdx((i) => i + 1);
-        setRevealed(false);
-        setUserAnswer('');
-        setAiGrade(null);
-        setReexplainNote(null);
-        startedAtRef.current = Date.now();
-      } catch (err) {
-        setError(err instanceof ApiError ? err.message : 'That rating was not saved. Try again.');
-      } finally {
-        setSubmitting(false);
+      saves.retry();
+      if (!current.again) {
+        const review = { cardId: current.id, rating, userAnswerText: userAnswer.trim() || undefined, durationMs: Math.min(600_000, Date.now() - startedAtRef.current), submission: crypto.randomUUID() };
+        const seen = aiGrade;
+        const coming = late.current ?? undefined;
+        saves.add(async () => {
+          const later = seen ? null : await saves.inTime(coming, 10_000);
+          if (later) setLateChecks((l) => (l.some((x) => x.id === current.id) ? l : [...l, { id: current.id, front: current.frontMd, grade: later }]));
+          const grade = seen ?? later;
+          await api.submitReview({ ...review, aiScore: grade?.score, aiFeedback: grade?.feedback.slice(0, 1000), missed: grade?.missedPoints });
+        });
+        setReviewedCount((c) => c + 1);
+        if (sure === 'certain') setCertain((c) => ({ said: c.said + 1, right: c.right + (rating >= 3 ? 1 : 0) }));
       }
+      late.current = null;
+      setGrading(false);
+      cortex.fire((rating - 1) / 3);
+      if (rating === 1) setQueue((prev) => [...prev, { ...current, again: true }]);
+      setLesson(
+        rating === 1 && sure === 'certain'
+          ? 'You were certain and it was wrong. Those corrections stick best, so this card comes back before you finish.'
+          : rating === 1
+            ? 'That one comes back before you finish.'
+            : sure === 'guess' && rating >= 3
+              ? 'You called that a guess and got it. You know more than you think.'
+              : null,
+      );
+      setSure(null);
+      setSorted(null);
+      setIdx((i) => i + 1);
+      setRevealed(false);
+      setUserAnswer('');
+      setAiGrade(null);
+      setNote(null);
+      setReexplainNote(null);
+      startedAtRef.current = Date.now();
     },
-    [current, submitting, userAnswer, aiGrade, cortex, sure],
+    [current, userAnswer, aiGrade, cortex, sure, saves],
   );
+
+  const checkSaved = useCallback(() => void saves.settle().then(setUnsaved), [saves]);
+  useEffect(() => {
+    if (isDone) checkSaved();
+  }, [isDone, checkSaved]);
 
   const handleReexplain = useCallback(async () => {
     if (!current || reexplaining) return;
@@ -193,11 +209,11 @@ export function DrillArenaPage() {
       if (inInput) {
         if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !revealed) {
           e.preventDefault();
-          void handleGrade();
+          handleGrade();
         }
         return;
       }
-      if (!current) return;
+      if (!current || speaking) return;
       // Space on a focused button presses that button.
       if (e.code === 'Space' && target?.closest('button')) return;
       if (e.code === 'Space' && !revealed) {
@@ -209,12 +225,12 @@ export function DrillArenaPage() {
         setRevealed(true);
       } else if (revealed && !e.repeat && ['1', '2', '3', '4'].includes(e.key)) {
         e.preventDefault();
-        void handleRate(Number(e.key) as 1 | 2 | 3 | 4);
+        handleRate(Number(e.key) as 1 | 2 | 3 | 4);
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [current, revealed, handleGrade, handleRate]);
+  }, [current, revealed, speaking, handleGrade, handleRate]);
 
   if (loading) {
     return (
@@ -240,6 +256,17 @@ export function DrillArenaPage() {
 
   if (isDone) {
     return (
+      <>
+      {unsaved > 0 && (
+        <Unsaved
+          count={unsaved}
+          onRetry={() => {
+            setUnsaved(0);
+            saves.retry();
+            checkSaved();
+          }}
+        />
+      )}
       <MasteryStamp
         title="Recall complete."
         subtitle={
@@ -250,6 +277,10 @@ export function DrillArenaPage() {
         reviewedCount={reviewedCount}
         onContinue={() => navigate('/app')}
       />
+      <div className="lesson">
+        <LateChecks checks={lateChecks} />
+      </div>
+      </>
     );
   }
 
@@ -262,6 +293,7 @@ export function DrillArenaPage() {
   return (
     <div className="max-w-3xl mx-auto drill">
       <h1 className="sr-only">Recall</h1>
+      {failed > 0 && <Unsaved count={failed} onRetry={saves.retry} />}
       <div className="flex items-center justify-between gap-3 mb-4">
         <Link
           to={folderId ? `/app/folders/${folderId}` : '/app'}
@@ -285,6 +317,7 @@ export function DrillArenaPage() {
         />
       </div>
 
+      {reexplaining && <Making work="reexplain" label="Making this card simpler." />}
       {error && (
         <p role="alert" className="mind-error">
           {error}
@@ -381,6 +414,7 @@ export function DrillArenaPage() {
               placeholder="Say it from memory before you look. Ctrl+Enter checks it with AI."
               className="w-full rounded-2xl border border-[var(--border-ink)] bg-[var(--paper)] p-3.5 text-sm text-[var(--ink)] resize-y"
             />
+            <SpeakButton onText={setUserAnswer} onBusy={setSpeaking} max={4000} />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="drill-sure" role="group" aria-label="Show the answer. How sure are you?">
                 <span>
@@ -390,6 +424,7 @@ export function DrillArenaPage() {
                   <button
                     key={c.id}
                     type="button"
+                    disabled={speaking}
                     onClick={() => {
                       setSure(c.id);
                       setRevealed(true);
@@ -401,12 +436,12 @@ export function DrillArenaPage() {
               </div>
               <button
                 type="button"
-                onClick={() => void handleGrade()}
-                disabled={!userAnswer.trim() || grading}
+                onClick={() => handleGrade()}
+                disabled={!userAnswer.trim() || speaking}
                 className="btn-lime text-sm px-5 py-2.5 disabled:opacity-45"
               >
                 <Sparkles size={15} />
-                {grading ? 'Grading recall…' : 'Check with AI'}
+                {speaking ? 'Finish speaking first' : 'Check with AI'}
               </button>
             </div>
           </div>
@@ -420,6 +455,8 @@ export function DrillArenaPage() {
             transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
             className="space-y-5 pt-5 border-t border-[var(--border-soft)]"
           >
+            {grading && !aiGrade && <Making work="grade" label="The AI is reading your answer. You can go on." />}
+            {note && <p role="status" className="text-sm text-[var(--ink-muted)]">{note}</p>}
             {aiGrade && (
               <div className="rounded-2xl border border-[var(--cobalt)] bg-[var(--cobalt-soft)] p-4">
                 <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -484,8 +521,7 @@ export function DrillArenaPage() {
                     <button
                       key={btn.r}
                       type="button"
-                      disabled={submitting}
-                      onClick={() => void handleRate(btn.r)}
+                      onClick={() => handleRate(btn.r)}
                       className="rounded-2xl border-2 px-3.5 py-3 text-left cursor-pointer transition-transform duration-100 active:scale-[0.97]"
                       style={{
                         borderColor: isRec ? btn.accent : 'var(--border-ink)',

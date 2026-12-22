@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ChevronRight, Sparkles, Trash2, Upload } from 'lucide-react';
 import type { FolderWithHealth, NoteDTO, NoteOrigin } from '../../shared/types';
 import { withoutFrontmatter } from '../../shared/learn';
+import { Making } from './Making';
 import { api, ApiError } from '../lib/api';
 import { MarkdownView } from './MarkdownView';
 
@@ -350,6 +351,7 @@ export function TopicNotes({
                 {busy ? (wantCards ? 'Saving and writing cards…' : 'Saving…') : 'Save summary'}
               </button>
             </div>
+            {busy && wantCards && <Making work="recall" label="Saving, and writing cards from it." />}
           </form>
         )}
 
@@ -396,6 +398,7 @@ export function TopicNotes({
         ) : (
           <>
             <Shelf title="Your notes" notes={mine} empty="Nothing written yet." onEdit={edit} onDelete={remove} />
+            {verifying && <Making work="verify" label="Checking your notes." />}
             <Shelf
               title="From AI, videos and lessons"
               notes={fromAi}

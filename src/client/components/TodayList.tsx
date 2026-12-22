@@ -37,6 +37,9 @@ export function TodayList({ plan }: { plan: TodayPlan }) {
           </Link>
         </>
       )}
+      <Link to="/app/weak" className="text-link">
+        See your weak spots
+      </Link>
     </section>
   );
 }

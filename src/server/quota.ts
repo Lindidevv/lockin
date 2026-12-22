@@ -4,9 +4,9 @@ import { PLAN_LIMITS, type PlanTier } from '../shared/brand';
 import { randomId } from './crypto';
 import type { AppDatabase } from './types';
 
-export type QuotaAction = 'video_watch' | 'quiz_gen' | 'note_verify';
+export type QuotaAction = 'video_watch' | 'quiz_gen' | 'note_verify' | 'speech';
 
-const WHAT: Record<QuotaAction, string> = { video_watch: 'videos', quiz_gen: 'AI lessons, games and quizzes', note_verify: 'AI checks' };
+const WHAT: Record<QuotaAction, string> = { video_watch: 'videos', quiz_gen: 'AI lessons, games and quizzes', note_verify: 'AI checks', speech: 'recordings' };
 
 const DAY_MS = 86_400_000;
 const STALE_LOCK_MS = 10 * 60_000; // 10 min safety expiry for crashed jobs
@@ -15,6 +15,7 @@ export function getActionDailyLimit(plan: PlanTier, action: QuotaAction): number
   const limits = PLAN_LIMITS[plan] ?? PLAN_LIMITS.free;
   if (action === 'video_watch') return limits.videoWatchesPerDay;
   if (action === 'quiz_gen') return limits.quizGensPerDay;
+  if (action === 'speech') return limits.recordingsPerDay;
   return limits.noteVerifyPerDay;
 }
 

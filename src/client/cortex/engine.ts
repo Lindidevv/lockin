@@ -5,10 +5,11 @@ import {
 import type { DomainId } from '../../shared/brand';
 import type { KnowledgeGraph } from '../../shared/graph';
 import type { FolderWithHealth } from '../../shared/types';
-import { FibreBuilder, grow, seeded, type Strand } from './fibres';
+import { FibreBuilder, grow, type Strand } from './fibres';
 import { hash, placingNotes } from './knowledge';
 import { glowOf, placeTopics, regionOf, type CortexView, type Vec3 } from './model';
 import { REGION_COLOR } from './palette';
+import { seeded } from './seeded';
 import {
   cortexFrag, cortexVert, fibreFrag, fibreVert, fieldFrag, fieldVert, linkFrag, linkVert, noteFrag, noteVert,
   somaFrag, somaVert,

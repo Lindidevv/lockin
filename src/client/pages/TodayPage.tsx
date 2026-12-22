@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import type { TodayItem } from '../../shared/today';
+import { LateChecks } from '../components/LateChecks';
 import { RecallSession, type SessionResult } from '../components/RecallSession';
 import { api } from '../lib/api';
 import { prepare, prepareToday } from '../lib/prepare';
@@ -86,7 +87,7 @@ export function TodayPage() {
   );
 }
 
-function Finished({ results, again }: { results: SessionResult[]; again: string }) {
+export function Finished({ results, again }: { results: SessionResult[]; again?: string }) {
   const right = results.filter((r) => r.right).length;
   return (
     <>
@@ -104,13 +105,16 @@ function Finished({ results, again }: { results: SessionResult[]; again: string 
           </li>
         ))}
       </ul>
+      <LateChecks checks={results.map((r) => ({ id: r.item.id, front: r.item.front, grade: r.late }))} />
       <div className="ask-actions">
         <Link to="/app" className="btn-lime">
           Back to the cortex
         </Link>
-        <Link to={again} className="btn-ghost">
-          Keep going
-        </Link>
+        {again && (
+          <Link to={again} className="btn-ghost">
+            Keep going
+          </Link>
+        )}
       </div>
     </>
   );

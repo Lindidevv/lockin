@@ -5,7 +5,11 @@ import { clock, METHOD_INFO, type Method } from '../../shared/path';
 import type { TodayItem } from '../../shared/today';
 import { api, ApiError } from '../lib/api';
 import { whenNext } from '../lib/plain';
+import type { Work } from '../../shared/progress';
+import { Making, MakingAll } from './Making';
 import { MarkdownView } from './MarkdownView';
+import { CheckedBy } from './CheckedBy';
+import { LateChecks } from './LateChecks';
 import { RecallSession, type SessionResult } from './RecallSession';
 
 export type Piece = { lesson?: LessonDTO; game?: GameDTO; anatomy?: AnatomyDTO };
@@ -19,6 +23,7 @@ const BUSY: Record<Method, string> = {
   game: 'Building the game…',
   recall: 'Writing your questions…',
 };
+const WORK: Record<Method, Work> = { text: 'lesson', video: 'watch', pieces: 'anatomy', game: 'game', recall: 'recall' };
 const said = (err: unknown) => (err instanceof ApiError ? err.message : 'That did not work. Try again.');
 
 /** Steps being made right now. Leaving the page and coming back joins the work instead of paying for it twice. */
@@ -74,15 +79,17 @@ export function PathLesson({ start, piece }: { start: PathDTO; piece: (found: Pi
   const here = useRef(true);
   const [reading, setReading] = useState(false);
 
+  function take(newer: PathDTO) {
+    latest.current = newer;
+    setPath(newer);
+  }
+
   async function build(method: Method) {
     setStates((s) => ({ ...s, [method]: 'making' }));
     try {
       const done = await makeOnce(latest.current, method);
       if (!here.current) return;
-      if (done.path) {
-        latest.current = done.path;
-        setPath(done.path);
-      }
+      if (done.path) take(done.path);
       setBuilt((b) => ({ ...b, [method]: done }));
       setStates((s) => ({ ...s, [method]: 'ready' }));
     } catch (err) {
@@ -92,7 +99,7 @@ export function PathLesson({ start, piece }: { start: PathDTO; piece: (found: Pi
     }
   }
 
-  // One at a time and in order, because each step can build on the one before it.
+  // Made side by side. Only a link the student brought comes first, because the rest is about it, and the questions last, because they ask about the rest.
   useEffect(() => {
     here.current = true;
     let stop = false;
@@ -101,27 +108,25 @@ export function PathLesson({ start, piece }: { start: PathDTO; piece: (found: Pi
       findOnce(start)
         .then(({ videos }) => {
           if (stop || latest.current.watched) return;
-          latest.current = { ...latest.current, videos };
-          setPath(latest.current);
+          take({ ...latest.current, videos });
         })
         .catch(() => {});
     }
     void (async () => {
-      if (start.videoId && !start.watched && !methods.includes('video')) {
-        // Their link is what the lesson is about, even when they chose not to watch it.
+      const first = Boolean(start.videoId && !start.watched);
+      if (first) {
         setReading(true);
-        const seen = await makeOnce(start, 'video').catch(() => null);
-        if (stop) return;
-        if (seen?.path) {
-          latest.current = seen.path;
-          setPath(seen.path);
+        if (methods.includes('video')) await build('video');
+        else {
+          // Their link is what the lesson is about, even when they chose not to watch it.
+          const seen = await makeOnce(start, 'video').catch(() => null);
+          if (!stop && seen?.path) take(seen.path);
         }
+        if (stop) return;
         setReading(false);
       }
-      for (const m of methods) {
-        if (stop) return;
-        await build(m);
-      }
+      await Promise.all(methods.filter((m) => m !== 'recall' && !(first && m === 'video')).map(build));
+      if (!stop && methods.includes('recall')) await build('recall');
     })();
     return () => {
       stop = true;
@@ -139,10 +144,15 @@ export function PathLesson({ start, piece }: { start: PathDTO; piece: (found: Pi
   }
 
   const keep = !methods.includes('recall');
+  const parts = [
+    ...(reading && !methods.includes('video') ? [{ work: 'watch' as const, state: 'making' as const }] : []),
+    ...methods.map((m) => ({ work: WORK[m], state: states[m] ?? ('waiting' as const) })),
+  ];
   return (
     <>
       <h1>{path.title}</h1>
       <p className="lesson-lede">{path.why}</p>
+      {parts.length > 1 && parts.some((p) => p.state === 'waiting' || p.state === 'making') && <MakingAll label="Making your lesson." parts={parts} />}
       {methods.length > 1 && (
         <nav aria-label="Steps of this lesson">
           <ol className="steps">
@@ -177,26 +187,29 @@ export function PathLesson({ start, piece }: { start: PathDTO; piece: (found: Pi
                   path={path}
                   note={done?.note}
                   watching={states[m] === 'making'}
-                  onPath={(p) => {
-                    latest.current = p;
-                    setPath(p);
-                  }}
+                  onPath={take}
                 />
               ) : !done || states[m] !== 'ready' ? (
-                <p role="status" className="step-wait">
-                  {reading && i === 0 ? 'Watching your video first. This can take a minute or two.' : states[m] === 'making' ? `${BUSY[m]} This can take a minute or two.` : 'This is made after the step before it.'}
-                </p>
+                <div className="step-wait">
+                  {states[m] === 'making' ? (
+                    <Making work={WORK[m]} label={BUSY[m]} />
+                  ) : reading ? (
+                    <Making work="watch" label="Watching your video first…" />
+                  ) : (
+                    <p>{m === 'recall' ? 'The questions are written once the rest is ready.' : 'Starting…'}</p>
+                  )}
+                </div>
               ) : m === 'video' ? (
                 <Videos
                   path={path}
                   note={done.note}
-                  onPath={(p) => {
-                    latest.current = p;
-                    setPath(p);
-                  }}
+                  onPath={take}
                 />
               ) : m === 'recall' ? (
-                <Questions items={done.items ?? []} />
+                <>
+                  <Questions items={done.items ?? []} />
+                  <CheckedBy checked={path.checked} />
+                </>
               ) : (
                 done.piece && piece(done.piece, keep)
               )}
@@ -234,6 +247,7 @@ function Questions({ items }: { items: TodayItem[] }) {
         {right} of {results.length} on the first try.
       </h2>
       <p>These questions are on your schedule now. The first comes back {whenNext(soonest)}, in your daily revision.</p>
+      <LateChecks checks={results.map((r) => ({ id: r.item.id, front: r.item.front, grade: r.late }))} />
       <div className="ask-actions">
         <Link to="/app" className="btn-lime">
           Back to the cortex
@@ -297,10 +311,9 @@ function Videos({ path, note, watching = false, onPath }: { path: PathDTO; note?
           {error}
         </p>
       )}
+      {busy && <Making work="watch" label="Watching the video for its key moments." />}
       {watching && !watched && (
-        <p role="status" className="ask-note">
-          Finding the moments worth seeing. You can start watching.
-        </p>
+        <Making work="watch" label="Finding the moments worth seeing. You can start watching." />
       )}
       {watched && watched.moments.length > 0 && (
         <>

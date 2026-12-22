@@ -4,6 +4,8 @@ import { ArrowLeft, CheckCircle2, ClipboardCheck, Sparkles, XCircle } from 'luci
 import type { FolderWithHealth, QuizSessionDTO } from '../../shared/types';
 import { memoryState } from '../cortex/model';
 import { MasteryStamp } from '../components/MasteryStamp';
+import { Making } from '../components/Making';
+import { SpeakButton } from '../components/SpeakButton';
 import { api, ApiError } from '../lib/api';
 
 export function QuizzesPage() {
@@ -108,7 +110,8 @@ function QuizHub() {
           </div>
         </div>
 
-        {error && <p className="text-xs text-[var(--vermilion)] mt-3 font-medium">{error}</p>}
+        {generating && <Making work="quiz" label="Writing your quiz." />}
+        {error && <p role="alert" className="text-xs text-[var(--vermilion)] mt-3 font-medium">{error}</p>}
       </div>
 
       {/* Past Quizzes */}
@@ -170,10 +173,14 @@ function QuizRunner({ quizId }: { quizId: string }) {
     void load();
   }, [load]);
 
+  const [notSent, setNotSent] = useState<string | null>(null);
+  // Which question is being spoken into. One microphone, so one at a time.
+  const [speaking, setSpeaking] = useState<string | null>(null);
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!quiz) return;
+    if (!quiz || speaking || submitting) return;
     setSubmitting(true);
+    setNotSent(null);
     try {
       const responses = quiz.questions.map((q) => ({
         questionId: q.id,
@@ -182,6 +189,8 @@ function QuizRunner({ quizId }: { quizId: string }) {
       }));
       const res = await api.submitQuiz(quiz.id, responses);
       setQuiz(res.quiz);
+    } catch (err) {
+      setNotSent(err instanceof ApiError ? err.message : 'Your answers were not sent. They are still here, so try again.');
     } finally {
       setSubmitting(false);
     }
@@ -281,8 +290,11 @@ function QuizRunner({ quizId }: { quizId: string }) {
                     })}
                   </div>
                 ) : (
+                  <>
                   <textarea
                     rows={3}
+                    maxLength={8000}
+                    aria-label={`Your answer to question ${idx + 1}`}
                     value={answers[q.id]?.text ?? ''}
                     onChange={(e) =>
                       setAnswers((prev) => ({ ...prev, [q.id]: { text: e.target.value } }))
@@ -290,6 +302,13 @@ function QuizRunner({ quizId }: { quizId: string }) {
                     placeholder="Write your recall / interview explanation clearly…"
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--paper)] p-3 text-sm"
                   />
+                  <SpokenAnswer
+                    disabled={submitting || (speaking !== null && speaking !== q.id)}
+                    id={q.id}
+                    onBusy={setSpeaking}
+                    onText={(change) => setAnswers((prev) => ({ ...prev, [q.id]: { text: change(prev[q.id]?.text ?? '') } }))}
+                  />
+                  </>
                 )
               ) : (
                 graded && (
@@ -312,11 +331,24 @@ function QuizRunner({ quizId }: { quizId: string }) {
         })}
 
         {!completed && (
-          <button type="submit" disabled={submitting} className="btn-lime w-full py-3.5 text-base">
-            {submitting ? 'Grading against rubric & crediting FSRS…' : 'Submit Quiz & Grade'}
-          </button>
+          <>
+            <button type="submit" disabled={submitting || speaking !== null} className="btn-lime w-full py-3.5 text-base">
+              {speaking ? 'Finish speaking first' : submitting ? 'Checking…' : 'Check my answers'}
+            </button>
+            {submitting && <Making work="grade" label="Reading all your answers." />}
+            {notSent && (
+              <p role="alert" className="mind-error">
+                {notSent}
+              </p>
+            )}
+          </>
         )}
       </form>
     </div>
   );
+}
+
+function SpokenAnswer({ id, disabled, onBusy, onText }: { id: string; disabled: boolean; onBusy: (id: string | null) => void; onText: (change: (before: string) => string) => void }) {
+  const busy = useCallback((on: boolean) => onBusy(on ? id : null), [id, onBusy]);
+  return <SpeakButton onText={onText} onBusy={busy} max={8000} disabled={disabled} />;
 }

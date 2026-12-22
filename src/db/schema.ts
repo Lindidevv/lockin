@@ -31,6 +31,8 @@ export const folders = sqliteTable('folders', {
   name: text('name').notNull(),
   domain: text('domain').notNull().default('other'),
   description: text('description').notNull().default(''),
+  /** The day of the exam, at midnight UTC. */
+  examAt: integer('exam_at'),
   lastReviewedAt: integer('last_reviewed_at'),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
@@ -146,6 +148,25 @@ export const reviewLogs = sqliteTable('review_logs', {
   aiFeedback: text('ai_feedback'),
   durationMs: integer('duration_ms').notNull().default(0),
   reviewedAt: integer('reviewed_at').notNull(),
+  missedJson: text('missed_json').notNull().default(''),
+  submission: text('submission'),
+});
+
+export const plans = sqliteTable('plans', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  title: text('title').notNull(),
+  topicsJson: text('topics_json').notNull(),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const pushSubs = sqliteTable('push_subs', {
+  endpoint: text('endpoint').primaryKey(),
+  userId: text('user_id').notNull(),
+  hour: integer('hour').notNull(),
+  tz: text('tz').notNull(),
+  lastDay: text('last_day').notNull().default(''),
+  createdAt: integer('created_at').notNull(),
 });
 
 export const quizSessions = sqliteTable('quiz_sessions', {
