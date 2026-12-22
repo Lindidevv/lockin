@@ -1,27 +1,70 @@
+import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { motion, useReducedMotion } from 'motion/react';
-import {
-  ClipboardCheck,
-  Flame,
-  LogOut,
-  Moon,
-  Radar,
-  Settings,
-  Sun,
-} from 'lucide-react';
+import { LogOut, Pause, Play, Settings } from 'lucide-react';
 import { LockinWordmark } from '../components/LockinMascot';
+import { useCortex } from '../cortex/stage';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
+
+const NAV = [
+  { to: '/app', label: 'Cortex' },
+  { to: '/app/knowledge', label: 'Knowledge' },
+  { to: '/app/learn', label: 'Learn' },
+  { to: '/app/drill', label: 'Recall' },
+  { to: '/app/quizzes', label: 'Quizzes' },
+];
+
+const CROSSED = 'lockin_crossed';
+
+/** Browsers that block storage throw on access. Those visitors skip the entry moment. */
+function hasCrossed() {
+  try {
+    return Boolean(sessionStorage.getItem(CROSSED));
+  } catch {
+    return true;
+  }
+}
 
 export function AppLayout() {
   const { user, setUser, logout } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
-  const reduce = useReducedMotion();
+  const { pathname } = useLocation();
+  const cortex = useCortex();
+  const isHome = /^\/app\/?$/.test(pathname);
+  const isWide = isHome || pathname.startsWith('/app/knowledge');
+  const isDrill = pathname.startsWith('/app/drill');
+  const calm = user?.theme === 'studio';
+  const [crossing, setCrossing] = useState(() => isHome && !calm && !hasCrossed());
 
-  async function toggleTheme() {
+  useEffect(() => {
+    if (!crossing) return;
+    sessionStorage.setItem(CROSSED, '1');
+    const timer = window.setTimeout(() => setCrossing(false), 2100);
+    return () => window.clearTimeout(timer);
+  }, [crossing]);
+
+  // Home loads its own copy. This covers deep links, and topics created since home last loaded.
+  useEffect(() => {
+    if (isHome) return;
+    let cancelled = false;
+    api
+      .listFolders()
+      .then((res) => {
+        if (!cancelled) cortex.setTopics(res.folders);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isHome, cortex]);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+
+  async function toggleCalm() {
     if (!user) return;
-    const nextTheme = user.theme === 'studio' ? 'paper' : 'studio';
+    const nextTheme = calm ? 'paper' : 'studio';
     setUser({ ...user, theme: nextTheme });
     await api.updateSettings({ theme: nextTheme }).catch(() => {});
   }
@@ -31,88 +74,52 @@ export function AppLayout() {
     navigate('/', { replace: true });
   }
 
-  const navItems = [
-    { to: '/app', label: 'Radar', icon: Radar, end: true },
-    { to: '/app/drill', label: 'Drill', icon: Flame, end: false },
-    { to: '/app/quizzes', label: 'Quizzes', icon: ClipboardCheck, end: false },
-    { to: '/app/settings', label: 'Settings', icon: Settings, end: false },
-  ];
-
   return (
-    <div className="min-h-screen bg-dot-paper text-[var(--ink)] flex flex-col">
-      <header className="sticky top-0 z-30 border-b-2 border-[var(--border-ink)] bg-[var(--paper-pure)]/95 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-4 min-w-0">
-            <Link to="/app" className="inline-flex items-center shrink-0">
-              <LockinWordmark size="sm" />
+    <div className="realm" data-crossing={crossing && isHome}>
+      <a href="#content" className="skip-link">
+        Skip to content
+      </a>
+      {crossing && isHome && (
+        <p className="crossing" aria-hidden="true">
+          You are here to learn.
+        </p>
+      )}
+      {!isDrill && (
+        <header className="realm-bar">
+          <Link to="/app">
+            <LockinWordmark size="sm" />
+          </Link>
+          <nav aria-label="Main">
+            {NAV.map((item) => {
+              const active = item.to === '/app' ? isHome || pathname.startsWith('/app/folders') : pathname.startsWith(item.to) || (item.label === 'Learn' && pathname.startsWith('/app/explain'));
+              return (
+                <NavLink key={item.to} to={item.to} end className="realm-link" data-active={active}>
+                  {item.label}
+                </NavLink>
+              );
+            })}
+          </nav>
+          <div className="realm-tools">
+            {user?.plan === 'admin' && <span className="realm-badge">Admin</span>}
+            <button
+              type="button"
+              onClick={toggleCalm}
+              aria-pressed={calm}
+              aria-label="Calm mode: hold the cortex still"
+              title={calm ? 'Let the cortex move' : 'Hold the cortex still'}
+            >
+              {calm ? <Play size={17} /> : <Pause size={17} />}
+            </button>
+            <Link to="/app/settings" aria-label="Settings" title="Settings" data-active={pathname.startsWith('/app/settings')}>
+              <Settings size={17} />
             </Link>
-
-            <nav className="flex items-center gap-1 p-1 rounded-2xl border border-[var(--border-soft)] bg-[var(--paper)] overflow-x-auto">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = item.end
-                  ? location.pathname === item.to || location.pathname.startsWith('/app/folders')
-                  : location.pathname.startsWith(item.to);
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={item.end}
-                    className="relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-semibold whitespace-nowrap transition-colors duration-150"
-                    style={{
-                      color: active ? 'var(--lime)' : 'var(--ink-muted)',
-                    }}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="app-nav-active-pill"
-                        className="absolute inset-0 rounded-xl bg-[var(--ink)]"
-                        transition={
-                          reduce
-                            ? { duration: 0.01 }
-                            : { type: 'spring', stiffness: 420, damping: 30 }
-                        }
-                      />
-                    )}
-                    <span className="relative z-10 inline-flex items-center gap-1.5">
-                      <Icon size={15} />
-                      <span>{item.label}</span>
-                    </span>
-                  </NavLink>
-                );
-              })}
-            </nav>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {user?.plan === 'admin' && (
-              <span className="hidden sm:inline-block text-xs font-bold px-2.5 py-0.5 rounded-lg bg-[var(--lime)] text-[var(--lime-ink)] border border-[var(--border-ink)]">
-                Admin
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label="Toggle Paper or Studio Dark theme"
-              className="p-2 rounded-xl border border-[var(--border-soft)] bg-[var(--paper)] hover:border-[var(--border-ink)] cursor-pointer text-[var(--ink)] transition-colors"
-              title={user?.theme === 'studio' ? 'Switch to Paper Light' : 'Switch to Studio Dark'}
-            >
-              {user?.theme === 'studio' ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              aria-label="Log out"
-              className="p-2 rounded-xl border border-[var(--border-soft)] bg-[var(--paper)] hover:border-[var(--vermilion)] hover:text-[var(--vermilion)] cursor-pointer text-[var(--ink-muted)] transition-colors"
-              title="Log out"
-            >
-              <LogOut size={16} />
+            <button type="button" onClick={handleLogout} aria-label="Log out" title="Log out">
+              <LogOut size={17} />
             </button>
           </div>
-        </div>
-      </header>
-
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        </header>
+      )}
+      <main id="content" className={isWide ? 'realm-home' : 'realm-page'}>
         <Outlet />
       </main>
     </div>

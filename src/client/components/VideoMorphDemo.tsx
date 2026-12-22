@@ -5,7 +5,7 @@ import { Film, FileCheck2, Sparkles, Clock } from 'lucide-react';
 const STEPS = [
   {
     id: 'video',
-    label: '1. Drop YouTube URL',
+    label: 'Drop a link',
     timestamp: '04:18 · 11:02 · 18:45',
     headline: 'Gemini watches frames + audio',
     items: [
@@ -16,7 +16,7 @@ const STEPS = [
   },
   {
     id: 'folder',
-    label: '2. Folder Synthesis',
+    label: 'Notes, checked',
     timestamp: 'Dual-Layer Notes',
     headline: 'Your notes + AI-verified truth side by side',
     items: [
@@ -27,7 +27,7 @@ const STEPS = [
   },
   {
     id: 'quiz',
-    label: '3. Auto Decay Quiz',
+    label: 'Recall',
     timestamp: 'FSRS-5 Active Recall',
     headline: 'Interview & hackathon pressure drills',
     items: [
@@ -44,7 +44,7 @@ export function VideoMorphDemo() {
   const current = STEPS[active];
 
   return (
-    <div className="rounded-3xl border-2 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 sm:p-8 shadow-[var(--shadow-hard-lg)]">
+    <div className="rounded-[20px] bg-[var(--paper-elevated)] p-6 sm:p-8 shadow-[var(--shadow-hard-lg)]">
       <div className="flex flex-wrap gap-2 mb-6">
         {STEPS.map((step, i) => {
           const isSelected = i === active;
@@ -99,7 +99,7 @@ export function VideoMorphDemo() {
               key={item.tag}
               className="rounded-2xl border border-[var(--border-soft)] bg-[var(--paper)] p-4"
             >
-              <span className="inline-block font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-[var(--ink)] text-[var(--lime)] mb-2">
+              <span className="inline-block font-mono text-xs font-bold px-2 py-0.5 rounded chip-on mb-2">
                 {item.tag}
               </span>
               <p className="text-sm text-[var(--ink)] leading-snug">{item.text}</p>

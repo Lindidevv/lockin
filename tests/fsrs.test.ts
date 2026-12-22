@@ -60,3 +60,31 @@ describe('FSRS-5 forgetting curve & decay radar', () => {
     expect(mapQuizScoreToRating(96)).toBe(4);
   });
 });
+
+describe('learning steps', () => {
+  const review = (ratings: (1 | 2 | 3 | 4)[]) => {
+    let now = Date.UTC(2026, 5, 1);
+    let card = initialFsrsState(now);
+    return ratings.map((r) => {
+      card = scheduleCardReview(card, r, now);
+      const days = (card.dueAt - now) / 86_400_000;
+      now = card.dueAt;
+      return days;
+    });
+  };
+
+  it('lets a card rated Good leave the ten minute step and wait longer each time', () => {
+    const gaps = review([3, 3, 3, 3]);
+    expect(gaps[0]).toBeLessThan(0.02);
+    expect(gaps[1]).toBeGreaterThanOrEqual(1);
+    expect(gaps[2]).toBeGreaterThan(gaps[1]);
+    expect(gaps[3]).toBeGreaterThan(gaps[2]);
+  });
+
+  it('starts the steps again after Again', () => {
+    const gaps = review([3, 1, 3, 3]);
+    expect(gaps[1]).toBeLessThan(0.002);
+    expect(gaps[2]).toBeLessThan(0.02);
+    expect(gaps[3]).toBeGreaterThanOrEqual(1);
+  });
+});

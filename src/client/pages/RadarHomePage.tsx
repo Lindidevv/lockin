@@ -1,64 +1,33 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion, useReducedMotion } from 'motion/react';
-import {
-  AlertTriangle,
-  Flame,
-  FolderPlus,
-  Layers,
-  Sparkles,
-  Zap,
-} from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { DOMAINS, type DomainId } from '../../shared/brand';
 import type { RadarSummary } from '../../shared/types';
+import { HomeBelow } from '../components/HomeBelow';
 import { KineticButton } from '../components/KineticButton';
-import { LockinMascot } from '../components/LockinMascot';
-import { api } from '../lib/api';
+import { TopicCell } from '../components/TopicCell';
+import type { ScreenTopic } from '../cortex/engine';
+import { headline, memoryState, rankTopics, regionOf, STATE_LABEL } from '../cortex/model';
+import { REGION_COLOR } from '../cortex/palette';
+import { useCortex } from '../cortex/stage';
+import { useSceneScroll, type SceneStop } from '../cortex/useSceneScroll';
+import { api, ApiError } from '../lib/api';
 
-function retentionTone(pct: number): { bg: string; text: string; ring: string; label: string } {
-  if (pct >= 85) {
-    return { bg: 'var(--lime)', text: 'var(--lime-ink)', ring: 'var(--emerald)', label: 'Locked' };
-  }
-  if (pct >= 70) {
-    return { bg: 'var(--sand-deep)', text: 'var(--ink)', ring: 'var(--amber)', label: 'Drifting' };
-  }
-  return {
-    bg: 'var(--vermilion)',
-    text: 'var(--paper-pure)',
-    ring: 'var(--vermilion)',
-    label: 'Decaying',
-  };
-}
-
-function RetentionRing({ pct, color, reduce }: { pct: number; color: string; reduce: boolean }) {
-  const r = 16;
-  const circ = 2 * Math.PI * r;
-  const dashOffset = circ * (1 - Math.max(0, Math.min(100, pct)) / 100);
-  return (
-    <svg viewBox="0 0 40 40" width="38" height="38" className="shrink-0 -rotate-90" aria-hidden="true">
-      <circle cx="20" cy="20" r={r} fill="none" stroke="var(--sand-deep)" strokeWidth="4" />
-      <motion.circle
-        cx="20"
-        cy="20"
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth="4"
-        strokeLinecap="round"
-        strokeDasharray={circ}
-        initial={reduce ? { strokeDashoffset: dashOffset } : { strokeDashoffset: circ }}
-        animate={{ strokeDashoffset: dashOffset }}
-        transition={{ duration: 0.65, ease: [0.23, 1, 0.32, 1] }}
-      />
-    </svg>
-  );
-}
+const LABEL_LIMIT = 6;
+const HIT_RADIUS = 30;
+const LIST_LIMIT = 8;
+const SCENES: Record<string, SceneStop> = {
+  now: {},
+  path: { turn: 0.9, tilt: 0.12, zoom: 0.9, x: 0.42 },
+  known: { turn: 1.9, glass: 1, zoom: 0.84, x: 0.33 },
+  fading: { turn: 2.7, tilt: -0.1, zoom: 1.1, veil: 0.62 },
+};
 
 export function RadarHomePage() {
   const navigate = useNavigate();
-  const reduce = useReducedMotion();
+  const cortex = useCortex();
   const [radar, setRadar] = useState<RadarSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [domainFilter, setDomainFilter] = useState<string>('all');
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
@@ -66,29 +35,103 @@ export function RadarHomePage() {
   const [newDesc, setNewDesc] = useState('');
   const [creating, setCreating] = useState(false);
   const [launchingDecay, setLaunchingDecay] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+
+  const [showAll, setShowAll] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useSceneScroll(rootRef, SCENES, radar);
+
+  const stageRef = useRef<HTMLElement | null>(null);
+  const labelRefs = useRef(new Map<string, HTMLElement>());
+  const positions = useRef<ScreenTopic[]>([]);
 
   const loadRadar = useCallback(async () => {
+    setLoadError(false);
     try {
       const data = await api.radar();
       setRadar(data);
-    } finally {
-      setLoading(false);
+      cortex.setTopics(data.folders);
+    } catch {
+      setLoadError(true);
     }
-  }, []);
+  }, [cortex]);
 
   useEffect(() => {
     void loadRadar();
   }, [loadRadar]);
 
-  // Press Space on Radar Home (outside form inputs) to jump directly into Daily Drill
+  const ranked = useMemo(() => rankTopics(radar?.folders ?? []), [radar]);
+  const labelled = useMemo(() => {
+    const top = ranked.slice(0, LABEL_LIMIT);
+    const extra = hovered ? ranked.find((t) => t.id === hovered) : undefined;
+    return extra && !top.includes(extra) ? [...top, extra] : top;
+  }, [ranked, hovered]);
+
+  // Labels follow their neurons every frame, so they are moved directly instead of through React state.
   useEffect(() => {
+    cortex.track((topics) => {
+      positions.current = topics;
+      const stage = stageRef.current;
+      if (!stage) return;
+      const { top, bottom } = stage.getBoundingClientRect();
+      if (bottom < 0) return;
+      const width = stage.clientWidth;
+      const floor = (stage.querySelector('.mind-now') as HTMLElement | null)?.offsetTop ?? Infinity;
+      const rows = topics
+        .filter((t) => labelRefs.current.has(t.id))
+        .sort((a, b) => a.y - b.y)
+        // Measure every label before moving any, so the browser lays them out once.
+        .map((t) => ({ ...t, wide: labelRefs.current.get(t.id)!.offsetWidth }));
+      let lastY = -Infinity;
+      for (const t of rows) {
+        const y = Math.max(t.y - 34, lastY + 34);
+        lastY = y;
+        const el = labelRefs.current.get(t.id)!;
+        const right = t.x + 16 + t.wide < width;
+        const x = right ? t.x + 16 : t.x - 16 - t.wide;
+        el.style.transform = `translate(${x}px, ${y - top}px)`;
+        // Labels never cover the headline; the same number is in the list.
+        el.style.visibility = y - top + 32 > floor ? 'hidden' : 'visible';
+      }
+    });
+    // A still cortex draws no frames, so scrolling has to ask for them.
+    window.addEventListener('scroll', cortex.refresh, { passive: true });
+    return () => {
+      cortex.track(null);
+      window.removeEventListener('scroll', cortex.refresh);
+    };
+  }, [cortex]);
+
+  const point = useCallback(
+    (id: string | null) => {
+      setHovered(id);
+      cortex.focus(id);
+    },
+    [cortex],
+  );
+
+  function nearest(x: number, y: number): string | null {
+    let best: string | null = null;
+    let bestD = HIT_RADIUS;
+    for (const t of positions.current) {
+      const d = Math.hypot(t.x - x, t.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = t.id;
+      }
+    }
+    return best;
+  }
+
+  const cardCount = (radar?.folders ?? []).reduce((n, f) => n + f.totalCards, 0);
+
+  // Space starts recall, unless a control has focus and Space already means something there.
+  useEffect(() => {
+    if (cardCount === 0) return;
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
-      const inField =
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'SELECT';
-      if (inField) return;
+      if (target?.closest('input, textarea, select, button, a')) return;
       if (e.code === 'Space' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         navigate('/app/drill');
@@ -96,22 +139,22 @@ export function RadarHomePage() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [navigate]);
+  }, [navigate, cardCount]);
 
   async function handleCreateFolder(e: FormEvent) {
     e.preventDefault();
     if (!newName.trim()) return;
     setCreating(true);
+    setError(null);
     try {
       const res = await api.createFolder({
         name: newName.trim(),
         domain: newDomain,
         description: newDesc.trim(),
       });
-      setShowCreate(false);
-      setNewName('');
-      setNewDesc('');
       navigate(`/app/folders/${res.folder.id}`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'The topic was not saved. Try again.');
     } finally {
       setCreating(false);
     }
@@ -119,6 +162,7 @@ export function RadarHomePage() {
 
   async function handleLaunchDecayQuiz(folderId?: string) {
     setLaunchingDecay(true);
+    setError(null);
     try {
       const res = await api.generateQuiz({
         folderId: folderId ?? null,
@@ -127,331 +171,261 @@ export function RadarHomePage() {
         questionCount: 5,
       });
       navigate(`/app/quizzes/${res.quiz.id}`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'The quiz could not be built. Try again.');
     } finally {
       setLaunchingDecay(false);
     }
   }
 
-  if (loading || !radar) {
+  if (!radar) {
     return (
-      <div className="py-16 text-center text-sm text-[var(--ink-muted)]">
-        Loading forgetting-curve radar…
+      <div className="mind-loading" role="status">
+        {loadError ? (
+          <>
+            <p>Your topics could not be loaded.</p>
+            <button type="button" className="btn-ghost" onClick={() => void loadRadar()}>
+              Try again
+            </button>
+          </>
+        ) : (
+          <p>Finding your topics…</p>
+        )}
       </div>
     );
   }
 
-  const visibleFolders =
-    domainFilter === 'all'
-      ? radar.folders
-      : radar.folders.filter((f) => f.domain === domainFilter);
-
-  const worstDecaying = radar.decayingFolders[0];
+  const visible = domainFilter === 'all' ? ranked : ranked.filter((f) => regionOf(f.domain) === domainFilter);
+  const regions = DOMAINS.map((d) => ({
+    ...d,
+    count: radar.folders.filter((f) => regionOf(f.domain) === d.id).length,
+  })).filter((d) => d.count > 0);
+  const weakest = radar.decayingFolders.find((f) => memoryState(f) !== 'new');
+  const unlimited = radar.quota.hasByokKey || radar.quota.plan === 'admin';
 
   return (
-    <div className="space-y-8">
-      {/* Drill-First Forgetting Curve Radar Banner */}
-      <motion.section
-        initial={reduce ? false : { opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: [0.23, 1, 0.32, 1] }}
-        className="rounded-3xl border-2 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 sm:p-7 shadow-[var(--shadow-hard-lg)]"
+    <div ref={rootRef}>
+    <div className="mind" data-scene="now">
+      <section
+        ref={stageRef}
+        className="mind-stage"
+        aria-label="Today"
+        style={{ cursor: hovered ? 'pointer' : undefined }}
+        onPointerMove={(e) => {
+          if (e.pointerType !== 'mouse') return;
+          if ((e.target as HTMLElement).closest('a, button')) return;
+          const id = nearest(e.clientX, e.clientY);
+          if (id !== hovered) point(id);
+        }}
+        onPointerLeave={() => point(null)}
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest('a, button, .mind-now')) return;
+          const id = nearest(e.clientX, e.clientY);
+          if (id) navigate(`/app/folders/${id}`);
+        }}
       >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="flex items-start gap-4">
-            <div className="hidden sm:block shrink-0 pt-1">
-              <LockinMascot size={60} locked={radar.dueTotal === 0} />
-            </div>
-            <div>
-              <div className="inline-flex items-center gap-2 text-xs font-bold px-2.5 py-1 rounded-lg bg-[var(--ink)] text-[var(--lime)] mb-3">
-                <Zap size={13} />
-                <span>FSRS-5 Forgetting-Curve Radar · Press Space to Drill</span>
-              </div>
-              <h1 className="font-display text-2xl sm:text-3xl text-[var(--ink)] mb-2">
-                {radar.dueTotal > 0
-                  ? `${radar.dueTotal} concept${radar.dueTotal === 1 ? '' : 's'} due before memory slips.`
-                  : 'Memory curve is locked in for today.'}
-              </h1>
-              <p className="text-sm text-[var(--ink-muted)] max-w-xl">
-                Drill first while recall is sharp, then drop new notes or YouTube videos into your
-                folders.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <KineticButton to="/app/drill" size="md">
-              <Flame size={15} className="inline mr-1" />
-              {radar.dueTotal > 0 ? `Start Drill (${radar.dueTotal})` : 'Cram Drill'}
-            </KineticButton>
-            <button
-              type="button"
-              onClick={() => handleLaunchDecayQuiz(worstDecaying?.id)}
-              disabled={launchingDecay}
-              className="btn-ink px-4 py-3 text-sm"
+        <div className="mind-labels" aria-hidden="true">
+          {labelled.map((t) => (
+            <Link
+              key={t.id}
+              to={`/app/folders/${t.id}`}
+              tabIndex={-1}
+              ref={(el) => {
+                if (el) labelRefs.current.set(t.id, el);
+                else labelRefs.current.delete(t.id);
+              }}
+              className="mind-label"
+              data-on={hovered === t.id}
+              onPointerEnter={() => point(t.id)}
             >
-              <Sparkles size={15} />
-              {launchingDecay ? 'Generating…' : 'Auto-Decay Quiz'}
-            </button>
-          </div>
+              <span>{t.name}</span>
+              <b style={{ color: REGION_COLOR[regionOf(t.domain)] }}>
+                {memoryState(t) === 'new' ? 'New' : `${t.meanRetrievability}%`}
+              </b>
+            </Link>
+          ))}
         </div>
 
-        {/* Crisp 4-metric strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-5 border-t border-[var(--border-soft)]">
-          <div className="rounded-2xl bg-[var(--paper)] border border-[var(--border-soft)] p-3.5">
-            <div className="font-mono text-2xl font-bold text-[var(--ink)]">
-              {radar.overallRetention}%
-            </div>
-            <div className="text-xs text-[var(--ink-muted)]">Mean retention</div>
-          </div>
-          <div className="rounded-2xl bg-[var(--paper)] border border-[var(--border-soft)] p-3.5">
-            <div className="font-mono text-2xl font-bold text-[var(--ink)]">
-              {radar.reviewedToday}
-            </div>
-            <div className="text-xs text-[var(--ink-muted)]">Reviewed today</div>
-          </div>
-          <div className="rounded-2xl bg-[var(--paper)] border border-[var(--border-soft)] p-3.5">
-            <div className="font-mono text-2xl font-bold text-[var(--ink)]">
-              {radar.streakDays}d
-            </div>
-            <div className="text-xs text-[var(--ink-muted)]">Active streak</div>
-          </div>
-          <div className="rounded-2xl bg-[var(--paper)] border border-[var(--border-soft)] p-3.5">
-            <div className="font-mono text-2xl font-bold text-[var(--ink)]">
-              {radar.quota.hasByokKey || radar.quota.plan === 'admin'
-                ? 'Unlimited'
-                : `${radar.quota.videoWatchesUsed}/${radar.quota.videoWatchesLimit}`}
-            </div>
-            <div className="text-xs text-[var(--ink-muted)]">Video watches today</div>
-          </div>
-        </div>
-      </motion.section>
-
-      {/* Auto-Decay Alert Banner when any folder is slipping */}
-      {worstDecaying && (
-        <motion.div
-          initial={reduce ? false : { opacity: 0, scale: 0.98 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }}
-          className="rounded-2xl border-2 border-[var(--vermilion)] bg-[var(--vermilion-soft)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-        >
-          <div className="flex items-start gap-3">
-            <AlertTriangle size={20} className="text-[var(--vermilion)] shrink-0 mt-0.5" />
-            <div>
-              <div className="font-semibold text-sm text-[var(--ink)]">
-                Decay alert: <span className="underline">{worstDecaying.name}</span> dropped to{' '}
-                <span className="font-mono font-bold text-[var(--vermilion)]">
-                  {worstDecaying.meanRetrievability}%
-                </span>{' '}
-                retention
-              </div>
-              <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-                {worstDecaying.dueCards} cards waiting · Taking a 5-minute recovery quiz refreshes
-                your FSRS intervals automatically.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => handleLaunchDecayQuiz(worstDecaying.id)}
-            disabled={launchingDecay}
-            className="btn-vermilion text-xs py-2.5 px-4 shrink-0"
-          >
-            Recover {worstDecaying.name}
-          </button>
-        </motion.div>
-      )}
-
-      {/* Physical Folder-Tab Vault */}
-      <section>
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-          <div>
-            <h2 className="font-display text-xl sm:text-2xl text-[var(--ink)]">Topic Folders</h2>
-            <p className="text-xs text-[var(--ink-muted)]">
-              Each folder pairs your notes, AI-verified truth, watched videos, and FSRS cards.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowCreate((v) => !v)}
-            className="btn-lime text-xs py-2.5 px-4"
-          >
-            <FolderPlus size={15} />
-            New folder
-          </button>
-        </div>
-
-        {/* Domain Filter Pills */}
-        <div className="flex flex-wrap gap-2 mb-6">
-          <button
-            type="button"
-            onClick={() => setDomainFilter('all')}
-            className={`px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
-              domainFilter === 'all'
-                ? 'bg-[var(--ink)] text-[var(--lime)] border-[var(--border-ink)]'
-                : 'bg-[var(--paper-elevated)] text-[var(--ink-muted)] border-[var(--border-soft)] hover:border-[var(--border-ink)]'
-            }`}
-          >
-            All ({radar.folders.length})
-          </button>
-          {DOMAINS.map((d) => {
-            const count = radar.folders.filter((f) => f.domain === d.id).length;
-            return (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() => setDomainFilter(d.id)}
-                className={`px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
-                  domainFilter === d.id
-                    ? 'bg-[var(--ink)] text-[var(--lime)] border-[var(--border-ink)]'
-                    : 'bg-[var(--paper-elevated)] text-[var(--ink-muted)] border-[var(--border-soft)] hover:border-[var(--border-ink)]'
-                }`}
-              >
-                {d.label} ({count})
+        <div className="mind-now">
+          <h1>{headline({ dueTotal: radar.dueTotal, topicCount: radar.folders.length, cardCount })}</h1>
+          <div className="mind-actions">
+            {radar.folders.length === 0 ? (
+              <button type="button" className="btn-lime" onClick={() => setShowCreate(true)}>
+                <Plus size={17} /> Add a topic
               </button>
-            );
-          })}
+            ) : (
+              <KineticButton to={cardCount > 0 ? '/app/drill' : `/app/folders/${ranked[0].id}`} size="lg">
+                {cardCount === 0 ? 'Add cards' : radar.dueTotal > 0 ? 'Start recall' : 'Practise anyway'}
+              </KineticButton>
+            )}
+            {cardCount > 0 && (
+              <span className="mind-key">
+                or press <kbd>Space</kbd>
+              </span>
+            )}
+          </div>
+          <dl className="mind-facts">
+            <div>
+              <dt>Holding</dt>
+              <dd>{radar.folders.some((f) => memoryState(f) !== 'new') ? `${radar.overallRetention}%` : 'New'}</dd>
+            </div>
+            <div>
+              <dt>Recalled today</dt>
+              <dd>{radar.reviewedToday}</dd>
+            </div>
+            <div>
+              <dt>Streak</dt>
+              <dd>
+                {radar.streakDays} {radar.streakDays === 1 ? 'day' : 'days'}
+              </dd>
+            </div>
+            <div>
+              <dt>Videos today</dt>
+              <dd>
+                {unlimited
+                  ? 'No limit'
+                  : `${radar.quota.videoWatchesUsed} of ${radar.quota.videoWatchesLimit}`}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section className="mind-topics" aria-labelledby="topics-title">
+        <div className="mind-topics-head">
+          <h2 id="topics-title">Topics</h2>
+          <button
+            type="button"
+            className="btn-ghost"
+            aria-expanded={showCreate}
+            onClick={() => setShowCreate((v) => !v)}
+          >
+            <Plus size={15} /> New topic
+          </button>
         </div>
 
-        {/* Inline New Folder Form */}
+        {error && (
+          <p role="alert" className="mind-error">
+            {error}
+          </p>
+        )}
+
         {showCreate && (
-          <form
-            onSubmit={handleCreateFolder}
-            className="mb-6 rounded-2xl border-2 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-5 shadow-[var(--shadow-hard)] grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
-          >
-            <div className="sm:col-span-4">
-              <label className="block text-xs font-semibold mb-1">Folder name</label>
+          <form onSubmit={handleCreateFolder} className="mind-form">
+            <label>
+              Name
               <input
                 type="text"
                 required
+                autoFocus
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="e.g. Discrete Structures, LLM Agents, ICT Order Blocks"
-                className="w-full rounded-xl border border-[var(--border-ink)] bg-[var(--paper)] px-3 py-2 text-sm"
+                placeholder="Discrete structures"
               />
-            </div>
-            <div className="sm:col-span-3">
-              <label className="block text-xs font-semibold mb-1">Domain</label>
-              <select
-                value={newDomain}
-                onChange={(e) => setNewDomain(e.target.value as DomainId)}
-                className="w-full rounded-xl border border-[var(--border-ink)] bg-[var(--paper)] px-3 py-2 text-sm"
-              >
+            </label>
+            <label>
+              Region
+              <select value={newDomain} onChange={(e) => setNewDomain(e.target.value as DomainId)}>
                 {DOMAINS.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.label}
                   </option>
                 ))}
               </select>
-            </div>
-            <div className="sm:col-span-3">
-              <label className="block text-xs font-semibold mb-1">Focus (optional)</label>
+            </label>
+            <label>
+              What is it for? (optional)
               <input
                 type="text"
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
-                placeholder="Exam prep, interview, trading..."
-                className="w-full rounded-xl border border-[var(--border-ink)] bg-[var(--paper)] px-3 py-2 text-sm"
+                placeholder="January exam"
               />
-            </div>
-            <div className="sm:col-span-2 flex gap-2">
-              <button type="submit" disabled={creating} className="btn-lime w-full py-2 text-xs">
-                {creating ? 'Saving…' : 'Create'}
-              </button>
-            </div>
+            </label>
+            <button type="submit" disabled={creating} className="btn-lime">
+              {creating ? 'Adding…' : 'Add topic'}
+            </button>
           </form>
         )}
 
-        {/* Folder Cards Grid with Staggered Entrance + Live SVG Retention Rings */}
-        {visibleFolders.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[var(--border-ink)] p-10 text-center">
-            <Layers size={28} className="mx-auto mb-2 text-[var(--ink-subtle)]" />
-            <p className="text-sm font-medium text-[var(--ink)]">No folders in this domain yet.</p>
-            <p className="text-xs text-[var(--ink-muted)] mt-1">
-              Create one above or sync your Obsidian vault from Settings.
+        {weakest && (
+          <div className="mind-weakest">
+            <p>
+              <strong>{weakest.name}</strong> is fading fastest, down to {weakest.meanRetrievability}%.
             </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {visibleFolders.map((folder, index) => {
-              const tone = retentionTone(folder.meanRetrievability);
-              const domainMeta = DOMAINS.find((d) => d.id === folder.domain) ?? DOMAINS[5];
-              return (
-                <motion.div
-                  key={folder.id}
-                  initial={reduce ? false : { opacity: 0, y: 18 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{
-                    duration: 0.34,
-                    delay: Math.min(index * 0.045, 0.3),
-                    ease: [0.23, 1, 0.32, 1],
-                  }}
-                >
-                  <Link
-                    to={`/app/folders/${folder.id}`}
-                    className="folder-tab-shell block group h-full"
-                  >
-                    <div
-                      className="folder-tab-ear"
-                      style={{ backgroundColor: tone.bg, color: tone.text }}
-                    >
-                      <span className="font-mono text-xs font-bold">
-                        {folder.meanRetrievability}%
-                      </span>
-                      <span>{tone.label}</span>
-                    </div>
-                    <div className="folder-tab-body card-hover-lift p-5 h-full flex flex-col justify-between">
-                      <div>
-                        <div className="flex items-start justify-between gap-2 mb-2.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className="font-mono text-[11px] font-bold px-2 py-0.5 rounded text-white"
-                              style={{ backgroundColor: `var(${domainMeta.colorToken})` }}
-                            >
-                              {domainMeta.badge}
-                            </span>
-                            {folder.pendingCards > 0 && (
-                              <span className="text-xs font-semibold px-2 py-0.5 rounded bg-[var(--cobalt-soft)] text-[var(--cobalt)]">
-                                +{folder.pendingCards} AI cards
-                              </span>
-                            )}
-                          </div>
-                          <RetentionRing
-                            pct={folder.meanRetrievability}
-                            color={tone.ring}
-                            reduce={Boolean(reduce)}
-                          />
-                        </div>
-                        <h3 className="font-display text-lg text-[var(--ink)] mb-1">
-                          {folder.name}
-                        </h3>
-                        {folder.description && (
-                          <p className="text-xs text-[var(--ink-muted)] line-clamp-2 mb-3">
-                            {folder.description}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="pt-3 mt-3 border-t border-[var(--border-soft)] flex items-center justify-between text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
-                        <span>
-                          {folder.noteCount} notes · {folder.sourceCount} videos
-                        </span>
-                        <span
-                          className="font-bold"
-                          style={{
-                            color: folder.dueCards > 0 ? 'var(--vermilion)' : 'var(--ink)',
-                          }}
-                        >
-                          {folder.dueCards} due
-                        </span>
-                      </div>
-                    </div>
-                  </Link>
-                </motion.div>
-              );
-            })}
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled={launchingDecay}
+              onClick={() => void handleLaunchDecayQuiz(weakest.id)}
+            >
+              {launchingDecay ? 'Building quiz…' : 'Recover it with a quiz'}
+            </button>
           </div>
         )}
+
+        {regions.length > 1 && (
+          <div className="mind-regions" role="group" aria-label="Filter by region">
+            <button type="button" aria-pressed={domainFilter === 'all'} onClick={() => setDomainFilter('all')}>
+              All {radar.folders.length}
+            </button>
+            {regions.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                aria-pressed={domainFilter === d.id}
+                onClick={() => setDomainFilter(d.id)}
+              >
+                <i style={{ background: REGION_COLOR[d.id] }} />
+                {d.label} {d.count}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {visible.length === 0 ? (
+          <p className="mind-empty">
+            {radar.folders.length === 0
+              ? 'Add a topic, then give it notes, a lecture video or your own questions. You can also sync an Obsidian vault from Settings.'
+              : 'No topics in this region.'}
+          </p>
+        ) : (
+          <ol className="mind-list" onPointerLeave={() => point(null)}>
+            {(showAll ? visible : visible.slice(0, LIST_LIMIT)).map((t) => (
+              <li key={t.id}>
+                <Link
+                  to={`/app/folders/${t.id}`}
+                  data-on={hovered === t.id}
+                  onPointerEnter={(e) => e.pointerType === 'mouse' && point(t.id)}
+                  onFocus={() => point(t.id)}
+                  onBlur={() => point(null)}
+                >
+                  <TopicCell topic={t} />
+                  <span className="mind-row-main">
+                    <span className="mind-row-name">{t.name}</span>
+                    <span className="mind-row-meta">
+                      {STATE_LABEL[memoryState(t)]}
+                      <span className="sr-only">, {DOMAINS.find((d) => d.id === regionOf(t.domain))?.label}</span>
+                      {t.dueCards > 0 ? `, ${t.dueCards} due` : ''}
+                      {t.noteCount > 0 && `, ${t.noteCount} ${t.noteCount === 1 ? 'note' : 'notes'}`}
+                      {t.sourceCount > 0 && `, ${t.sourceCount} ${t.sourceCount === 1 ? 'video' : 'videos'}`}
+                      {t.pendingCards > 0 ? `, ${t.pendingCards} cards to approve` : ''}
+                    </span>
+                  </span>
+                  {memoryState(t) !== 'new' && <span className="mind-row-pct">{t.meanRetrievability}%</span>}
+                </Link>
+              </li>
+            ))}
+          </ol>
+        )}
+        {!showAll && visible.length > LIST_LIMIT && (
+          <button type="button" className="btn-ghost" onClick={() => setShowAll(true)}>
+            Show all {visible.length} topics
+          </button>
+        )}
       </section>
+    </div>
+    {radar.folders.length > 0 && <HomeBelow radar={radar} ranked={ranked} />}
     </div>
   );
 }

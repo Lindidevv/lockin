@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy, KeyRound, Shield, Terminal, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
+import { HomeScreenHint } from '../components/HomeScreenHint';
 import { useAuth } from '../lib/auth-context';
 
 export function SettingsPage() {
@@ -68,19 +69,22 @@ export function SettingsPage() {
         </div>
       )}
 
+      <HomeScreenHint />
+
       {/* FSRS Preferences */}
       <form
         onSubmit={savePrefs}
-        className="rounded-2xl border-1.5 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 space-y-4"
+        className="rounded-2xl border border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 space-y-4"
       >
-        <h2 className="font-display text-lg">FSRS-5 &amp; Decay Radar</h2>
+        <h2 className="font-display text-lg">Recall schedule</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-semibold mb-1">
+            <label htmlFor="daily-cap" className="block text-xs font-semibold mb-1">
               Daily new-card cap (prevents backlog burnout)
             </label>
             <input
               type="number"
+              id="daily-cap"
               min={5}
               max={100}
               value={dailyCap}
@@ -89,11 +93,12 @@ export function SettingsPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">
-              Auto-decay alert threshold ({decayPct}% retention)
+            <label htmlFor="decay-pct" className="block text-xs font-semibold mb-1">
+              Warn me when a topic drops below {decayPct}%
             </label>
             <input
               type="range"
+              id="decay-pct"
               min={50}
               max={90}
               value={decayPct}
@@ -108,7 +113,7 @@ export function SettingsPage() {
       </form>
 
       {/* AES-GCM BYOK Gemini Key */}
-      <section className="rounded-2xl border-1.5 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 space-y-4">
+      <section className="rounded-2xl border border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <KeyRound size={18} />
@@ -129,6 +134,7 @@ export function SettingsPage() {
         <form onSubmit={saveByok} className="flex flex-col sm:flex-row gap-2.5">
           <input
             type="password"
+            aria-label="Gemini API key"
             required
             value={byokInput}
             onChange={(e) => setByokInput(e.target.value)}
@@ -155,7 +161,7 @@ export function SettingsPage() {
       </section>
 
       {/* Private Obsidian Cortex Importer Tokens */}
-      <section className="rounded-2xl border-1.5 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 space-y-4">
+      <section className="rounded-2xl border border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 space-y-4">
         <div className="flex items-center gap-2">
           <Terminal size={18} />
           <h2 className="font-display text-lg">Private Obsidian Cortex Sync</h2>
@@ -168,6 +174,7 @@ export function SettingsPage() {
         <form onSubmit={generateToken} className="flex flex-col sm:flex-row gap-2.5">
           <input
             type="text"
+            aria-label="Import token name"
             value={tokenLabel}
             onChange={(e) => setTokenLabel(e.target.value)}
             className="flex-1 rounded-xl border border-[var(--border-ink)] bg-[var(--paper)] px-3.5 py-2 text-sm"
@@ -185,7 +192,7 @@ export function SettingsPage() {
             <div className="break-all select-all">{freshToken}</div>
             <div className="pt-2 border-t border-white/15 text-white/80">
               Run on your PC:
-              <pre className="mt-1 whitespace-pre-wrap text-[11px] text-[var(--lime)]">
+              <pre className="mt-1 whitespace-pre-wrap text-xs text-[var(--lime)]">
                 {`node tools/import-obsidian.mjs --url "${origin}" --token "${freshToken}" --vault "/path/to/your-vault"`}
               </pre>
             </div>

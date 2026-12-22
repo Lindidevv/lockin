@@ -47,10 +47,16 @@ export interface FolderWithHealth {
   daysSinceReview: number | null;
 }
 
+export type NoteAuthor = 'user' | 'ai_verified' | 'ai_summary';
+export const NOTE_ORIGINS = ['', 'chatgpt', 'claude', 'gemini', 'video', 'other', 'file', 'lesson', 'vault'] as const;
+export type NoteOrigin = (typeof NOTE_ORIGINS)[number];
+
 export interface NoteDTO {
   id: string;
   folderId: string;
-  authorType: 'user' | 'ai_verified';
+  authorType: NoteAuthor;
+  /** Where the text came from. Empty when it was typed here. */
+  origin: NoteOrigin;
   title: string;
   contentMd: string;
   sourceIds: string[];

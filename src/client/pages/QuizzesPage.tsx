@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, ClipboardCheck, Sparkles, XCircle } from 'lucide-react';
 import type { FolderWithHealth, QuizSessionDTO } from '../../shared/types';
+import { memoryState } from '../cortex/model';
 import { MasteryStamp } from '../components/MasteryStamp';
 import { api, ApiError } from '../lib/api';
 
@@ -46,34 +47,36 @@ function QuizHub() {
 
   return (
     <div className="space-y-8">
-      <div className="rounded-3xl border-2 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 sm:p-7 shadow-[var(--shadow-hard-lg)]">
+      <div className="rounded-[20px] border border-[var(--border-soft)] bg-[var(--paper-elevated)] p-6 sm:p-7 shadow-[var(--shadow-hard-lg)]">
         <h1 className="font-display text-2xl sm:text-3xl text-[var(--ink)] mb-2">
-          Weekly &amp; Auto-Decay Quiz Studio
+          Quizzes
         </h1>
         <p className="text-sm text-[var(--ink-muted)] mb-6 max-w-2xl">
-          Test any folder across your own notes, AI-verified truth, and watched videos, or let LOCKIN
-          automatically target whichever topic is decaying fastest on your forgetting curve.
+          Test yourself on any topic, using your notes, the checked reference and your videos. Or let LOCKIN
+          pick whatever you are forgetting fastest.
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
           <div className="sm:col-span-5">
-            <label className="block text-xs font-semibold mb-1">Topic folder</label>
+            <label htmlFor="quiz-topic" className="block text-xs font-semibold mb-1">Topic</label>
             <select
+              id="quiz-topic"
               value={selectedFolder}
               onChange={(e) => setSelectedFolder(e.target.value)}
               className="w-full rounded-xl border border-[var(--border-ink)] bg-[var(--paper)] px-3 py-2.5 text-sm"
             >
-              <option value="">All folders mixed</option>
+              <option value="">All topics mixed</option>
               {folders.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.name} ({f.meanRetrievability}% retention)
+                  {f.name} ({memoryState(f) === 'new' ? 'new' : `${f.meanRetrievability}% held`})
                 </option>
               ))}
             </select>
           </div>
           <div className="sm:col-span-3">
-            <label className="block text-xs font-semibold mb-1">Quiz pressure mode</label>
+            <label htmlFor="quiz-mode" className="block text-xs font-semibold mb-1">Quiz pressure mode</label>
             <select
+              id="quiz-mode"
               value={mode}
               onChange={(e) => setMode(e.target.value as 'recall' | 'interview' | 'hackathon')}
               className="w-full rounded-xl border border-[var(--border-ink)] bg-[var(--paper)] px-3 py-2.5 text-sm"
@@ -97,10 +100,10 @@ function QuizHub() {
               type="button"
               disabled={generating}
               onClick={() => void launch('auto_decay')}
-              className="btn-vermilion text-xs py-2.5 px-3.5"
+              className="btn-vermilion flex-1 text-xs py-2.5 px-3.5"
             >
               <Sparkles size={14} />
-              Auto-Decay
+              Fading topics
             </button>
           </div>
         </div>
@@ -110,10 +113,10 @@ function QuizHub() {
 
       {/* Past Quizzes */}
       <section className="space-y-3">
-        <h2 className="font-display text-xl text-[var(--ink)]">Recent Quizzes</h2>
+        <h2 className="font-display text-xl text-[var(--ink)]">Recent quizzes</h2>
         {quizzes.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[var(--border-ink)] p-8 text-center text-sm text-[var(--ink-muted)]">
-            No quizzes taken yet. Launch your first weekly or auto-decay quiz above.
+          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--paper-elevated)] p-8 text-center text-sm text-[var(--ink-muted)]">
+            No quizzes yet. Start one above and it will be kept here.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -121,13 +124,13 @@ function QuizHub() {
               <Link
                 key={q.id}
                 to={`/app/quizzes/${q.id}`}
-                className="rounded-2xl border-1.5 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-5 card-hover-lift flex items-center justify-between gap-4"
+                className="rounded-2xl border border-[var(--border-ink)] bg-[var(--paper-elevated)] p-5 card-hover-lift flex items-center justify-between gap-4"
               >
                 <div>
                   <div className="flex items-center gap-2 text-xs font-semibold mb-1">
                     <span className="px-2 py-0.5 rounded bg-[var(--sand)]">{q.mode}</span>
-                    <span className="px-2 py-0.5 rounded bg-[var(--ink)] text-[var(--lime)]">
-                      {q.triggerType}
+                    <span className="px-2 py-0.5 rounded chip-on">
+                      {q.triggerType === 'auto_decay' ? 'fading topics' : q.triggerType}
                     </span>
                   </div>
                   <div className="font-bold text-sm text-[var(--ink)]">{q.title}</div>
@@ -136,7 +139,7 @@ function QuizHub() {
                   </div>
                 </div>
                 <div className="font-mono text-xl font-bold shrink-0">
-                  {q.scorePct !== null ? `${Math.round(q.scorePct)}%` : 'Resume →'}
+                  {q.scorePct !== null ? `${Math.round(q.scorePct)}%` : 'Resume'}
                 </div>
               </Link>
             ))}
@@ -204,18 +207,18 @@ function QuizRunner({ quizId }: { quizId: string }) {
       {completed && (
         <MasteryStamp
           title={quiz.title}
-          subtitle="Underlying FSRS card intervals were credited based on your recall accuracy."
+          subtitle="Your review dates have been updated to match how well you recalled."
           reviewedCount={quiz.questions.length}
           scorePct={Math.round(quiz.scorePct ?? 0)}
           onContinue={() => navigate('/app')}
-          actionLabel="Back to Radar"
+          actionLabel="Back to the cortex"
         />
       )}
 
       {!completed && (
-        <div className="rounded-3xl border-2 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 shadow-[var(--shadow-hard)]">
+        <div className="rounded-[20px] border border-[var(--border-soft)] bg-[var(--paper-elevated)] p-6 shadow-[var(--shadow-hard)]">
           <div className="flex items-center gap-2 text-xs font-semibold mb-2">
-            <span className="px-2 py-0.5 rounded bg-[var(--ink)] text-[var(--lime)]">
+            <span className="px-2 py-0.5 rounded chip-on">
               {quiz.mode}
             </span>
             <span className="px-2 py-0.5 rounded bg-[var(--sand)]">{quiz.triggerType}</span>
@@ -231,7 +234,7 @@ function QuizRunner({ quizId }: { quizId: string }) {
           return (
             <div
               key={q.id}
-              className="rounded-2xl border-1.5 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-5 space-y-3"
+              className="rounded-2xl border border-[var(--border-ink)] bg-[var(--paper-elevated)] p-5 space-y-3"
             >
               <div className="flex items-center justify-between gap-2 text-xs font-semibold tabular-nums">
                 <span className="font-bold">
@@ -269,7 +272,7 @@ function QuizRunner({ quizId }: { quizId: string }) {
                           style={{
                             borderColor: picked ? 'var(--border-ink)' : 'var(--border-soft)',
                             backgroundColor: picked ? 'var(--lime)' : 'var(--paper)',
-                            fontWeight: picked ? 700 : 400,
+                            color: picked ? 'var(--lime-ink)' : 'var(--ink)',
                           }}
                         >
                           {opt}

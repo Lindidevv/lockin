@@ -10,12 +10,16 @@ import {
   users,
 } from '../db/schema';
 import type { DomainId } from '../shared/brand';
+import { buildGraph, extractLinks, type KnowledgeGraph } from '../shared/graph';
+import { NOTE_ORIGINS } from '../shared/types';
 import type {
   CardDTO,
   FolderWithHealth,
   FormulaOrCode,
   KeyMoment,
+  NoteAuthor,
   NoteDTO,
+  NoteOrigin,
   QuizAnswer,
   QuizQuestion,
   QuizSessionDTO,
@@ -31,6 +35,19 @@ import {
 } from '../server/fsrs';
 import type { AppDatabase } from '../server/types';
 
+function toNote(n: typeof notes.$inferSelect): NoteDTO {
+  return {
+    id: n.id,
+    folderId: n.folderId,
+    authorType: n.authorType === 'ai_verified' || n.authorType === 'ai_summary' ? n.authorType : 'user',
+    origin: NOTE_ORIGINS.find((o) => o === n.origin) ?? '',
+    title: n.title,
+    contentMd: n.contentMd,
+    sourceIds: safeJsonParse<string[]>(n.sourceIdsJson, []),
+    updatedAt: n.updatedAt,
+  };
+}
+
 function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
   try {
@@ -38,6 +55,16 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+const WATCH_LIMIT_MS = 10 * 60_000;
+
+/** A video whose work was cut off would say "watching" for ever, so after a while it counts as failed. */
+function watchState(s: typeof sources.$inferSelect): Pick<SourceDTO, 'status' | 'errorMessage'> {
+  const stuck = (s.status === 'watching' || s.status === 'queued') && Date.now() - s.updatedAt > WATCH_LIMIT_MS;
+  return stuck
+    ? { status: 'failed', errorMessage: 'This stopped before it finished. Add the video again.' }
+    : { status: s.status as SourceDTO['status'], errorMessage: s.errorMessage };
 }
 
 /**
@@ -153,15 +180,38 @@ export const repo = {
       .from(notes)
       .where(and(eq(notes.userId, userId), eq(notes.folderId, folderId)))
       .orderBy(desc(notes.updatedAt));
-    return rows.map((n) => ({
-      id: n.id,
-      folderId: n.folderId,
-      authorType: n.authorType === 'ai_verified' ? 'ai_verified' : 'user',
-      title: n.title,
-      contentMd: n.contentMd,
-      sourceIds: safeJsonParse<string[]>(n.sourceIdsJson, []),
-      updatedAt: n.updatedAt,
-    }));
+    return rows.map(toNote);
+  },
+
+  async getNote(db: AppDatabase, userId: string, noteId: string): Promise<NoteDTO | null> {
+    const rows = await db
+      .select()
+      .from(notes)
+      .where(and(eq(notes.userId, userId), eq(notes.id, noteId)))
+      .limit(1);
+    return rows[0] ? toNote(rows[0]) : null;
+  },
+
+  async getGraph(db: AppDatabase, userId: string): Promise<KnowledgeGraph> {
+    const [userFolders, rows] = await Promise.all([
+      db.select().from(folders).where(eq(folders.userId, userId)),
+      db
+        .select({ id: notes.id, title: notes.title, folderId: notes.folderId, linksJson: notes.linksJson })
+        .from(notes)
+        .where(eq(notes.userId, userId))
+        .orderBy(asc(notes.createdAt), asc(notes.id)),
+    ]);
+    const byId = new Map(userFolders.map((f) => [f.id, f]));
+    return buildGraph(
+      rows.map((n) => ({
+        id: n.id,
+        title: n.title,
+        folderId: n.folderId,
+        folderName: byId.get(n.folderId)?.name ?? '',
+        domain: (byId.get(n.folderId)?.domain ?? 'other') as DomainId,
+        links: safeJsonParse<string[]>(n.linksJson, []),
+      })),
+    );
   },
 
   async upsertNote(
@@ -170,11 +220,15 @@ export const repo = {
     input: {
       id?: string;
       folderId: string;
-      authorType: 'user' | 'ai_verified';
+      /** Only used for a new note; an edit never changes who wrote it or where it came from. */
+      authorType: NoteAuthor;
+      origin?: NoteOrigin;
       title: string;
       contentMd: string;
       sourceIds?: string[];
       contentHash?: string;
+      /** Page names this note links to, on top of any [[links]] in its text. */
+      links?: string[];
     },
     nowMs = Date.now(),
   ): Promise<NoteDTO | null> {
@@ -182,92 +236,98 @@ export const repo = {
     if (!folder) return null;
 
     const hash = input.contentHash ?? (await sha256Hex(`${input.title}\n${input.contentMd}`));
+    const linksJson = JSON.stringify([...new Set([...(input.links ?? []), ...extractLinks(input.contentMd)])]);
+    const touchFolder = () =>
+      db
+        .update(folders)
+        .set({ updatedAt: nowMs })
+        .where(and(eq(folders.userId, userId), eq(folders.id, input.folderId)));
 
     if (input.id) {
-      const existing = await db
+      const [existing] = await db
         .select()
         .from(notes)
         .where(and(eq(notes.userId, userId), eq(notes.id, input.id)))
         .limit(1);
-      if (!existing[0]) return null;
-      await db
-        .update(notes)
-        .set({
-          title: input.title.trim(),
-          contentMd: input.contentMd,
-          sourceIdsJson: JSON.stringify(input.sourceIds ?? []),
-          contentHash: hash,
-          updatedAt: nowMs,
-        })
-        .where(and(eq(notes.userId, userId), eq(notes.id, input.id)));
-      await db
-        .update(folders)
-        .set({ updatedAt: nowMs })
-        .where(and(eq(folders.userId, userId), eq(folders.id, input.folderId)));
-      return {
-        id: input.id,
-        folderId: input.folderId,
-        authorType: existing[0].authorType === 'ai_verified' ? 'ai_verified' : 'user',
+      if (!existing) return null;
+      // Links that came with an import are not in the text, so an edit adds to them.
+      const kept = safeJsonParse<string[]>(existing.linksJson, []);
+      const typed = new Set(extractLinks(existing.contentMd));
+      const change = {
         title: input.title.trim(),
         contentMd: input.contentMd,
-        sourceIds: input.sourceIds ?? [],
+        sourceIdsJson: input.sourceIds ? JSON.stringify(input.sourceIds) : existing.sourceIdsJson,
+        // An edit keeps the mark of the import it came from, so the same page is not imported again.
+        contentHash: input.contentHash ?? existing.contentHash,
+        linksJson: JSON.stringify([
+          ...new Set([...kept.filter((l) => !typed.has(l)), ...(input.links ?? []), ...extractLinks(input.contentMd)]),
+        ]),
+        // A fresh import starts over as untouched. See findUntouchedVaultNote.
+        createdAt: input.contentHash ? nowMs : existing.createdAt,
         updatedAt: nowMs,
       };
+      await db.update(notes).set(change).where(and(eq(notes.userId, userId), eq(notes.id, input.id)));
+      await touchFolder();
+      return toNote({ ...existing, ...change });
     }
 
-    // Idempotent check by contentHash for imports
+    // Importing the same page twice keeps the first copy.
     if (input.contentHash) {
-      const dup = await db
-        .select()
-        .from(notes)
-        .where(
-          and(
-            eq(notes.userId, userId),
-            eq(notes.folderId, input.folderId),
-            eq(notes.contentHash, input.contentHash),
-          ),
-        )
-        .limit(1);
-      if (dup[0]) {
-        return {
-          id: dup[0].id,
-          folderId: dup[0].folderId,
-          authorType: dup[0].authorType === 'ai_verified' ? 'ai_verified' : 'user',
-          title: dup[0].title,
-          contentMd: dup[0].contentMd,
-          sourceIds: safeJsonParse<string[]>(dup[0].sourceIdsJson, []),
-          updatedAt: dup[0].updatedAt,
-        };
-      }
+      const dup = await this.findNoteByHash(db, userId, input.folderId, input.contentHash);
+      if (dup) return dup;
     }
 
-    const id = randomId('nte');
-    await db.insert(notes).values({
-      id,
+    const row = {
+      id: randomId('nte'),
       userId,
       folderId: input.folderId,
       authorType: input.authorType,
+      origin: input.origin ?? '',
       title: input.title.trim(),
       contentMd: input.contentMd,
       sourceIdsJson: JSON.stringify(input.sourceIds ?? []),
       contentHash: hash,
+      linksJson,
       createdAt: nowMs,
       updatedAt: nowMs,
-    });
-    await db
-      .update(folders)
-      .set({ updatedAt: nowMs })
-      .where(and(eq(folders.userId, userId), eq(folders.id, input.folderId)));
-
-    return {
-      id,
-      folderId: input.folderId,
-      authorType: input.authorType,
-      title: input.title.trim(),
-      contentMd: input.contentMd,
-      sourceIds: input.sourceIds ?? [],
-      updatedAt: nowMs,
     };
+    await db.insert(notes).values(row);
+    await touchFolder();
+    return toNote(row);
+  },
+
+  async findNoteByHash(db: AppDatabase, userId: string, folderId: string, hash: string): Promise<NoteDTO | null> {
+    const rows = await db
+      .select()
+      .from(notes)
+      .where(and(eq(notes.userId, userId), eq(notes.folderId, folderId), eq(notes.contentHash, hash)))
+      .limit(1);
+    return rows[0] ? toNote(rows[0]) : null;
+  },
+
+  /** The imported copy of a page, if nobody has edited it here since. */
+  async findUntouchedVaultNote(db: AppDatabase, userId: string, folderId: string, title: string): Promise<string | null> {
+    const rows = await db
+      .select({ id: notes.id })
+      .from(notes)
+      .where(
+        and(
+          eq(notes.userId, userId),
+          eq(notes.folderId, folderId),
+          eq(notes.origin, 'vault'),
+          eq(notes.title, title.trim()),
+          eq(notes.createdAt, notes.updatedAt),
+        ),
+      )
+      .limit(1);
+    return rows[0]?.id ?? null;
+  },
+
+  async setNoteLinks(db: AppDatabase, userId: string, noteId: string, links: string[]): Promise<void> {
+    await db
+      .update(notes)
+      .set({ linksJson: JSON.stringify([...new Set(links)]) })
+      .where(and(eq(notes.userId, userId), eq(notes.id, noteId)));
   },
 
   async deleteNote(db: AppDatabase, userId: string, noteId: string): Promise<boolean> {
@@ -297,12 +357,11 @@ export const repo = {
       videoId: s.videoId,
       channelName: s.channelName,
       durationSec: s.durationSec,
-      status: s.status as SourceDTO['status'],
+      ...watchState(s),
       summaryMd: s.summaryMd,
       keyMoments: safeJsonParse<KeyMoment[]>(s.keyMomentsJson, []),
       formulasOrCode: safeJsonParse<FormulaOrCode[]>(s.formulasOrCodeJson, []),
       transcriptExcerpt: s.transcriptExcerpt,
-      errorMessage: s.errorMessage,
       createdAt: s.createdAt,
     }));
   },
@@ -410,12 +469,11 @@ export const repo = {
       videoId: s.videoId,
       channelName: s.channelName,
       durationSec: s.durationSec,
-      status: s.status as SourceDTO['status'],
+      ...watchState(s),
       summaryMd: s.summaryMd,
       keyMoments: safeJsonParse<KeyMoment[]>(s.keyMomentsJson, []),
       formulasOrCode: safeJsonParse<FormulaOrCode[]>(s.formulasOrCodeJson, []),
       transcriptExcerpt: s.transcriptExcerpt,
-      errorMessage: s.errorMessage,
       createdAt: s.createdAt,
     };
   },

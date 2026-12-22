@@ -45,8 +45,20 @@ export const notes = sqliteTable('notes', {
   contentMd: text('content_md').notNull().default(''),
   sourceIdsJson: text('source_ids_json').notNull().default('[]'),
   contentHash: text('content_hash'),
+  linksJson: text('links_json').notNull().default('[]'),
+  origin: text('origin').notNull().default(''),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
+});
+
+export const lessons = sqliteTable('lessons', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  kind: text('kind').notNull(),
+  title: text('title').notNull(),
+  question: text('question').notNull(),
+  bodyJson: text('body_json').notNull(),
+  createdAt: integer('created_at').notNull(),
 });
 
 export const sources = sqliteTable('sources', {

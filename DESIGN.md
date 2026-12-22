@@ -1,0 +1,26 @@
+# LOCKIN design
+
+**Idea:** the site is the inside of your memory. You enter it for one reason: to learn and revise.
+**World:** the colours behind closed eyelids, and Brainbow microscopy, where neighbouring neurons are dyed so they can be told apart.
+**Seed:** none (pinned by the owner: "memory themed and neurons and cortexes", "a new dimension").
+
+## The cortex is data
+
+- One WebGL cortex (`src/client/cortex/`) sits behind every route. Changing route moves the camera.
+- The surface is real: fsaverage5 pial surface, baked by `tools/bake-cortex.mjs` into `public/cortex.bin`. Its licence must ship with it (`public/cortex-LICENSE.txt`).
+- One topic is one neuron, on its domain's region. Glow is retention, with a floor of 0.3 so neglect never looks dead. More cards, more dendrites. Unreviewed topics are "New", never "forgotten".
+- Rating a card sends an impulse down the dendrites. Better recall, brighter impulse.
+- Notes are a second layer inside the same brain. On the knowledge page and in the scroll scenes the tissue turns to glass and every note becomes a point, joined by the links between them (`cortex/knowledge.ts`).
+- Scrolling the landing page and home drives the camera through scenes (`cortex/useSceneScroll.ts`). Each scene shows something real: a topic, the notes, the reviews ahead.
+- Exact numbers always live in the topic list. The list is the accessible version and works without WebGL.
+
+## Rules
+
+- It renders continuously only on the landing page, home and the knowledge page. Everywhere else it settles to a still behind a scrim.
+- Reduced motion, or Calm in the top bar (stored as theme `studio`), holds it still.
+- Scrolling must stay near 60 fps on integrated graphics. Tissue shading stops once the glass has cleared, notes are placed in short slices, and nothing is measured off screen.
+- Learning never waits for WebGL. `cortex-still.webp` stands in when it is missing. Resolution drops by itself on slow GPUs.
+- Dark only. Tokens are in `src/styles/tokens.css`; components for this world are in `src/styles/realm.css`.
+- `--lime` (now amber) means "act" or "held". Region hues mean subject, never state.
+- Funnel Display for headings, Funnel Sans for everything else. Sentence case. No eyebrows, gradient text, glass or hard offset shadows.
+- Region colours live in `cortex/palette.ts` and `tokens.css`. Change both.

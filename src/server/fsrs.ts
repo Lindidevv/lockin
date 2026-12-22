@@ -18,6 +18,7 @@ const scheduler = fsrs(
 
 export const LEECH_LAPSES_THRESHOLD = 6;
 const DAY_MS = 86_400_000;
+const SECOND_STEP_MS = 9.5 * 60_000;
 
 export interface StoredCardFsrs {
   dueAt: number;
@@ -46,6 +47,15 @@ export function initialFsrsState(nowMs = Date.now()): StoredCardFsrs {
   };
 }
 
+/**
+ * How far a card is through its learning steps. New cards wait one minute, then ten, then leave for
+ * days. The step is not stored, so it is read back from how long the card was told to wait.
+ */
+function learningStep(stored: StoredCardFsrs): number {
+  if (stored.fsrsState !== State.Learning || !stored.lastReviewAt) return 0;
+  return stored.dueAt - stored.lastReviewAt >= SECOND_STEP_MS ? 1 : 0;
+}
+
 function toFsrsCard(stored: StoredCardFsrs): FsrsCard {
   return {
     due: new Date(stored.dueAt),
@@ -53,7 +63,7 @@ function toFsrsCard(stored: StoredCardFsrs): FsrsCard {
     difficulty: stored.difficulty,
     elapsed_days: stored.elapsedDays,
     scheduled_days: stored.scheduledDays,
-    learning_steps: 0,
+    learning_steps: learningStep(stored),
     reps: stored.reps,
     lapses: stored.lapses,
     state: stored.fsrsState as State,

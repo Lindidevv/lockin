@@ -4,16 +4,15 @@ import { DatabaseSync } from 'node:sqlite';
 
 /**
  * Lightweight Cloudflare D1Database adapter backed by Node 24's built-in `node:sqlite`
- * so Drizzle + Hono routes run against real SQLite with 01_init.sql in Vitest.
+ * so Drizzle + Hono routes run against real SQLite with every migration in Vitest.
  */
 export function createTestD1(): D1Database {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
-  const migrationSql = fs.readFileSync(
-    path.resolve(process.cwd(), 'migrations/0001_init.sql'),
-    'utf8',
-  );
-  sqlite.exec(migrationSql);
+  const dir = path.resolve(process.cwd(), 'migrations');
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
+    sqlite.exec(fs.readFileSync(path.join(dir, file), 'utf8'));
+  }
 
   function normalizeArgs(args: unknown[]): unknown[] {
     return args.map((v) => {

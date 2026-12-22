@@ -5,7 +5,6 @@ import {
   Check,
   Clock,
   ExternalLink,
-  FileCheck2,
   Film,
   Flame,
   Plus,
@@ -23,7 +22,11 @@ import type {
 } from '../../shared/types';
 import { FolderRetentionChart } from '../components/FolderRetentionChart';
 import { MarkdownView } from '../components/MarkdownView';
+import { TopicNotes } from '../components/TopicNotes';
+import { memoryState } from '../cortex/model';
 import { api, ApiError } from '../lib/api';
+
+const APPROVE_AT_ONCE = 50;
 
 function fmtTs(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -46,13 +49,6 @@ export function FolderDetailPage() {
   const [tab, setTab] = useState<'notes' | 'videos' | 'cards'>('notes');
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-  // User Note Editor State + Autosave
-  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
-  const [noteTitle, setNoteTitle] = useState('');
-  const [noteBody, setNoteBody] = useState('');
-  const [savingNote, setSavingNote] = useState(false);
-  const [autosaveState, setAutosaveState] = useState<'idle' | 'saving' | 'saved' | 'draft'>('idle');
-  const [verifying, setVerifying] = useState(false);
   const [reexplainingCardId, setReexplainingCardId] = useState<string | null>(null);
 
   // Video & Transcript Watcher State
@@ -94,69 +90,7 @@ export function FolderDetailPage() {
     void loadFolder();
   }, [loadFolder]);
 
-  // Restore unsaved new-note draft from localStorage on folder open
-  useEffect(() => {
-    if (!id || editingNoteId) return;
-    try {
-      const raw = localStorage.getItem(`lockin_note_draft_${id}`);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as { title?: string; body?: string };
-      if (parsed.title || parsed.body) {
-        setNoteTitle(parsed.title ?? '');
-        setNoteBody(parsed.body ?? '');
-        setAutosaveState('draft');
-      }
-    } catch {
-      // ignore corrupted draft
-    }
-  }, [id, editingNoteId]);
-
-  // Debounced Markdown autosave: saves existing notes to D1 every 1.2s, or persists new drafts locally
-  useEffect(() => {
-    if (!id) return;
-    if (!editingNoteId) {
-      if (!noteTitle.trim() && !noteBody.trim()) return;
-      const timer = window.setTimeout(() => {
-        try {
-          localStorage.setItem(
-            `lockin_note_draft_${id}`,
-            JSON.stringify({ title: noteTitle, body: noteBody }),
-          );
-          setAutosaveState('draft');
-        } catch {
-          // ignore storage quota errors
-        }
-      }, 600);
-      return () => window.clearTimeout(timer);
-    }
-
-    const existing = notes.find((n) => n.id === editingNoteId);
-    if (
-      !existing ||
-      !noteTitle.trim() ||
-      (existing.title === noteTitle.trim() && existing.contentMd === noteBody)
-    ) {
-      return;
-    }
-
-    setAutosaveState('saving');
-    const timer = window.setTimeout(() => {
-      void api
-        .updateNote(editingNoteId, {
-          folderId: id,
-          title: noteTitle.trim(),
-          contentMd: noteBody,
-        })
-        .then((res) => {
-          setNotes((prev) => prev.map((n) => (n.id === res.note.id ? res.note : n)));
-          setAutosaveState('saved');
-        })
-        .catch(() => {
-          setAutosaveState('idle');
-        });
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [id, editingNoteId, noteTitle, noteBody, notes]);
+  const keepNote = useCallback((note: NoteDTO) => setNotes((prev) => prev.map((n) => (n.id === note.id ? note : n))), []);
 
   // Poll automatically whenever any video source is in "queued" or "watching" state
   const hasActiveJob = sources.some((s) => s.status === 'queued' || s.status === 'watching');
@@ -168,54 +102,16 @@ export function FolderDetailPage() {
     return () => window.clearInterval(timer);
   }, [hasActiveJob, loadFolder]);
 
-  async function handleSaveNote(e: FormEvent) {
-    e.preventDefault();
-    if (!id || !noteTitle.trim()) return;
-    setSavingNote(true);
-    setBanner(null);
+  /** Reading a video keeps the request open for minutes, so show it in the list as soon as it starts. */
+  async function whileWatching<T extends { status: string; error?: string | null }>(work: Promise<T>): Promise<T> {
+    const early = window.setTimeout(() => void loadFolder(), 1500);
     try {
-      if (editingNoteId) {
-        await api.updateNote(editingNoteId, {
-          folderId: id,
-          title: noteTitle.trim(),
-          contentMd: noteBody,
-        });
-      } else {
-        await api.createNote(id, { title: noteTitle.trim(), contentMd: noteBody });
-      }
-      setEditingNoteId(null);
-      setNoteTitle('');
-      setNoteBody('');
-      setAutosaveState('idle');
-      try {
-        localStorage.removeItem(`lockin_note_draft_${id}`);
-      } catch {
-        // ignore
-      }
-      setBanner({ kind: 'ok', text: 'Note saved to your folder.' });
-      await loadFolder();
-    } catch (err) {
-      setBanner({ kind: 'err', text: err instanceof ApiError ? err.message : 'Save failed' });
+      const res = await work;
+      if (res.status === 'failed') throw new ApiError(res.error || 'The video could not be read. Try again.', 502);
+      return res;
     } finally {
-      setSavingNote(false);
-    }
-  }
-
-  async function handleVerifyNotes() {
-    if (!id || verifying) return;
-    setVerifying(true);
-    setBanner(null);
-    try {
-      const res = await api.verifyFolderNotes(id);
-      setBanner({
-        kind: 'ok',
-        text: `AI-verified reference updated (${res.correctionsCount} corrections flagged, ${res.proposedCardsCount} cards proposed for approval).`,
-      });
+      window.clearTimeout(early);
       await loadFolder();
-    } catch (err) {
-      setBanner({ kind: 'err', text: err instanceof ApiError ? err.message : 'Verification failed' });
-    } finally {
-      setVerifying(false);
     }
   }
 
@@ -225,15 +121,14 @@ export function FolderDetailPage() {
     setWatchingYt(true);
     setBanner(null);
     try {
-      const res = await api.addYouTubeSource(id, { url: ytUrl.trim() });
+      const res = await whileWatching(api.addYouTubeSource(id, { url: ytUrl.trim() }));
       setYtUrl('');
       setBanner({
         kind: 'ok',
         text: res.cached
-          ? 'Instant cache hit ($0 quota)! Video breakdown & proposed cards imported.'
-          : 'Gemini is watching the video frames & transcript now. Breakdown will appear automatically.',
+          ? 'This video was read before, so its note and cards are here already.'
+          : 'Video read. Its note is saved and its cards are waiting for your approval.',
       });
-      await loadFolder();
     } catch (err) {
       setBanner({ kind: 'err', text: err instanceof ApiError ? err.message : 'Video ingest failed' });
     } finally {
@@ -251,7 +146,7 @@ export function FolderDetailPage() {
       setTrTitle('');
       setTrText('');
       setShowTranscript(false);
-      setBanner({ kind: 'ok', text: 'Transcript analyzed and imported into folder!' });
+      setBanner({ kind: 'ok', text: 'Transcript read and added to this topic.' });
       await loadFolder();
     } catch (err) {
       setBanner({ kind: 'err', text: err instanceof ApiError ? err.message : 'Transcript failed' });
@@ -265,9 +160,8 @@ export function FolderDetailPage() {
     setUploadingClip(true);
     setBanner(null);
     try {
-      await api.uploadVideoClip(id, file);
-      setBanner({ kind: 'ok', text: 'Clip uploaded — Gemini is watching frames & audio now.' });
-      await loadFolder();
+      await whileWatching(api.uploadVideoClip(id, file));
+      setBanner({ kind: 'ok', text: 'Clip read. Its note is saved and its cards are waiting for your approval.' });
     } catch (err) {
       setBanner({ kind: 'err', text: err instanceof ApiError ? err.message : 'Upload failed' });
     } finally {
@@ -290,8 +184,14 @@ export function FolderDetailPage() {
 
   async function handleApproveCards(cardIds: string[]) {
     if (cardIds.length === 0) return;
-    await api.approveCards(cardIds);
-    setBanner({ kind: 'ok', text: `Approved ${cardIds.length} card(s) into your active FSRS queue.` });
+    try {
+      for (let i = 0; i < cardIds.length; i += APPROVE_AT_ONCE) {
+        await api.approveCards(cardIds.slice(i, i + APPROVE_AT_ONCE));
+      }
+      setBanner({ kind: 'ok', text: `${cardIds.length} ${cardIds.length === 1 ? 'card is' : 'cards are'} ready to recall.` });
+    } catch (err) {
+      setBanner({ kind: 'err', text: err instanceof ApiError ? err.message : 'Some cards were not approved. Try again.' });
+    }
     await loadFolder();
   }
 
@@ -333,21 +233,19 @@ export function FolderDetailPage() {
   }
 
   if (loading) {
-    return <div className="py-16 text-center text-sm">Loading folder…</div>;
+    return <div className="py-16 text-center text-sm">Finding this memory…</div>;
   }
   if (!folder) {
     return (
       <div className="py-16 text-center">
-        <p className="mb-4">Folder not found.</p>
+        <p className="mb-4">This topic does not exist any more.</p>
         <Link to="/app" className="btn-lime">
-          Back to Radar
+          Back to the cortex
         </Link>
       </div>
     );
   }
 
-  const userNotes = notes.filter((n) => n.authorType === 'user');
-  const aiNotes = notes.filter((n) => n.authorType === 'ai_verified');
   const pendingCards = cards.filter((c) => c.status === 'pending_approval');
   const activeCards = cards.filter((c) => c.status !== 'pending_approval');
 
@@ -361,7 +259,7 @@ export function FolderDetailPage() {
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] mb-2"
           >
             <ArrowLeft size={14} />
-            Back to Radar
+            Back to the cortex
           </Link>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="font-display text-2xl sm:text-3xl text-[var(--ink)]">{folder.name}</h1>
@@ -369,15 +267,21 @@ export function FolderDetailPage() {
               className="text-xs font-bold tabular-nums px-2.5 py-1 rounded-full border border-[var(--border-ink)]"
               style={{
                 backgroundColor:
-                  folder.meanRetrievability >= 85
+                  memoryState(folder) === 'new'
+                    ? 'var(--sand-deep)'
+                    : folder.meanRetrievability >= 85
                     ? 'var(--lime)'
                     : folder.meanRetrievability >= 70
                       ? 'var(--sand-deep)'
                       : 'var(--vermilion)',
-                color: folder.meanRetrievability < 70 ? 'var(--paper-pure)' : 'var(--ink)',
+                color:
+                  memoryState(folder) !== 'new' &&
+                  (folder.meanRetrievability >= 85 || folder.meanRetrievability < 70)
+                    ? 'var(--on-accent)'
+                    : 'var(--ink)',
               }}
             >
-              {folder.meanRetrievability}% Retention
+              {memoryState(folder) === 'new' ? 'New' : `${folder.meanRetrievability}% held`}
             </span>
           </div>
           {folder.description && (
@@ -388,7 +292,7 @@ export function FolderDetailPage() {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Link to={`/app/drill?folderId=${folder.id}`} className="btn-lime text-xs py-2.5 px-4">
             <Flame size={15} />
-            Drill Folder ({folder.dueCards} due)
+            Recall {folder.dueCards} due
           </Link>
           <button
             type="button"
@@ -407,6 +311,11 @@ export function FolderDetailPage() {
           >
             Hackathon Scenario
           </button>
+          {folder.totalCards > 0 && (
+            <Link to={`/app/explain?mode=explain&folderId=${folder.id}`} className="btn-ghost text-xs py-2.5 px-3.5">
+              Explain it
+            </Link>
+          )}
         </div>
       </div>
 
@@ -425,13 +334,13 @@ export function FolderDetailPage() {
       )}
 
       {/* Folder 14-Day Retention Trend Chart */}
-      {retentionHistory.length > 0 && (
+      {memoryState(folder) !== 'new' && retentionHistory.length > 0 && (
         <FolderRetentionChart history={retentionHistory} thresholdPct={decayThresholdPct} />
       )}
 
       {/* Pending AI Cards Approval Strip */}
       {pendingCards.length > 0 && (
-        <div className="rounded-2xl border-2 border-[var(--cobalt)] bg-[var(--cobalt-soft)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="rounded-2xl border border-[var(--cobalt)] bg-[var(--cobalt-soft)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-sm">
             <strong className="text-[var(--cobalt)]">
               {pendingCards.length} AI-proposed card{pendingCards.length === 1 ? '' : 's'}
@@ -463,7 +372,7 @@ export function FolderDetailPage() {
         <div className="flex gap-2">
           {(
             [
-              { id: 'notes' as const, label: `Dual-Layer Notes (${notes.length})` },
+              { id: 'notes' as const, label: `Notes (${notes.length})` },
               { id: 'videos' as const, label: `Videos & Sources (${sources.length})` },
               {
                 id: 'cards' as const,
@@ -477,7 +386,7 @@ export function FolderDetailPage() {
               onClick={() => setTab(t.id)}
               className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer border transition-colors ${
                 tab === t.id
-                  ? 'bg-[var(--ink)] text-[var(--lime)] border-[var(--border-ink)]'
+                  ? 'chip-on border-[var(--ink)]'
                   : 'bg-[var(--paper-elevated)] text-[var(--ink-muted)] border-[var(--border-soft)] hover:border-[var(--border-ink)]'
               }`}
             >
@@ -495,171 +404,15 @@ export function FolderDetailPage() {
         )}
       </div>
 
-      {/* TAB 1: DUAL-LAYER NOTES (User Notes Left | AI-Verified Notes Right) */}
-      {tab === 'notes' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-          {/* LEFT: USER NOTES */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-lg text-[var(--ink)]">Your Notes</h2>
-              <span className="text-xs font-semibold px-2 py-0.5 rounded bg-[var(--sand)] text-[var(--ink-muted)]">
-                Written by you
-              </span>
-            </div>
-
-            <form
-              onSubmit={handleSaveNote}
-              className="rounded-2xl border-1.5 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-4 space-y-3 shadow-[var(--shadow-card)]"
-            >
-              <input
-                type="text"
-                required
-                value={noteTitle}
-                onChange={(e) => setNoteTitle(e.target.value)}
-                placeholder="Note title (e.g. Dijkstra vs Bellman-Ford)"
-                className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--paper)] px-3 py-2 text-sm font-semibold"
-              />
-              <textarea
-                rows={6}
-                required
-                value={noteBody}
-                onChange={(e) => setNoteBody(e.target.value)}
-                placeholder="Write what you learned in Markdown (code blocks, bullet points, mental models)…"
-                className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--paper)] px-3 py-2.5 text-sm font-mono resize-y"
-              />
-              <div className="flex items-center justify-between gap-2">
-                {editingNoteId ? (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingNoteId(null);
-                        setNoteTitle('');
-                        setNoteBody('');
-                        setAutosaveState('idle');
-                      }}
-                      className="btn-ghost text-xs py-2 px-3"
-                    >
-                      Done editing
-                    </button>
-                    <span className="text-xs text-[var(--ink-subtle)]">
-                      {autosaveState === 'saving'
-                        ? 'Autosaving…'
-                        : autosaveState === 'saved'
-                          ? 'Autosaved'
-                          : 'Autosave active'}
-                    </span>
-                  </div>
-                ) : (
-                  <span className="text-xs text-[var(--ink-subtle)]">
-                    {autosaveState === 'draft'
-                      ? 'Draft autosaved locally'
-                      : 'Markdown supported · Drafts autosave'}
-                  </span>
-                )}
-                <button type="submit" disabled={savingNote} className="btn-lime text-xs py-2 px-4">
-                  <Plus size={14} />
-                  {savingNote ? 'Saving…' : editingNoteId ? 'Update note' : 'Save note'}
-                </button>
-              </div>
-            </form>
-
-            {userNotes.map((n) => (
-              <article
-                key={n.id}
-                className="rounded-2xl border border-[var(--border-soft)] bg-[var(--paper-elevated)] p-5"
-              >
-                <div className="flex items-start justify-between gap-2 mb-2">
-                  <h3 className="font-bold text-base text-[var(--ink)]">{n.title}</h3>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingNoteId(n.id);
-                        setNoteTitle(n.title);
-                        setNoteBody(n.contentMd);
-                      }}
-                      className="text-xs font-medium px-2 py-1 rounded bg-[var(--sand)] hover:bg-[var(--sand-deep)] cursor-pointer"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await api.deleteNote(n.id);
-                        await loadFolder();
-                      }}
-                      aria-label="Delete note"
-                      className="p-1 text-[var(--ink-subtle)] hover:text-[var(--vermilion)] cursor-pointer"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-                <MarkdownView content={n.contentMd} />
-              </article>
-            ))}
-          </div>
-
-          {/* RIGHT: AI-VERIFIED REFERENCE NOTES */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h2 className="font-display text-lg text-[var(--ink)]">AI-Verified Notes</h2>
-                <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded bg-[var(--cobalt)] text-[var(--paper-pure)]">
-                  <FileCheck2 size={11} />
-                  Verified layer
-                </span>
-              </div>
-              <button
-                type="button"
-                disabled={verifying}
-                onClick={() => void handleVerifyNotes()}
-                className="btn-ink text-xs py-2 px-3.5"
-              >
-                <Sparkles size={13} />
-                {verifying ? 'Verifying…' : 'Verify & Synthesize'}
-              </button>
-            </div>
-
-            {aiNotes.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[var(--cobalt)] bg-[var(--cobalt-soft)] p-6 text-sm text-[var(--ink-muted)]">
-                Click <strong>Verify &amp; Synthesize</strong> (or watch a YouTube video) to
-                generate a clean, fact-checked AI reference note alongside your own notes—complete
-                with misconception corrections and interview traps.
-              </div>
-            ) : (
-              aiNotes.map((n) => (
-                <article
-                  key={n.id}
-                  className="rounded-2xl border-2 border-[var(--cobalt)] bg-[var(--paper-elevated)] p-5 shadow-[var(--shadow-card)]"
-                >
-                  <div className="flex items-center justify-between gap-2 mb-3 pb-2 border-b border-[var(--border-soft)]">
-                    <h3 className="font-bold text-base text-[var(--cobalt)]">{n.title}</h3>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await api.deleteNote(n.id);
-                        await loadFolder();
-                      }}
-                      aria-label="Delete AI note"
-                      className="p-1 text-[var(--ink-subtle)] hover:text-[var(--vermilion)] cursor-pointer"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                  <MarkdownView content={n.contentMd} />
-                </article>
-              ))
-            )}
-          </div>
-        </div>
-      )}
+      {/* Kept mounted, so a half-written note survives a look at another tab */}
+      <div hidden={tab !== 'notes'}>
+        <TopicNotes folder={folder} notes={notes} onNote={keepNote} reload={loadFolder} say={setBanner} />
+      </div>
 
       {/* TAB 2: AI VIDEO WATCHER & SOURCES */}
       {tab === 'videos' && (
         <div className="space-y-6">
-          <div className="rounded-3xl border-2 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-5 sm:p-6 shadow-[var(--shadow-hard)] space-y-4">
+          <div className="rounded-[20px] border border-[var(--border-soft)] bg-[var(--paper-elevated)] p-5 sm:p-6 shadow-[var(--shadow-hard)] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-lg text-[var(--ink)]">
@@ -668,7 +421,7 @@ export function FolderDetailPage() {
                 <p className="text-xs text-[var(--ink-muted)]">
                   Paste any public YouTube lecture or upload a clip. Gemini 3.8 Flash watches the
                   diagrams, code, and speech, then imports key moments + recall cards directly into
-                  this folder.
+                  this topic.
                 </p>
               </div>
               <button
@@ -736,14 +489,14 @@ export function FolderDetailPage() {
           {/* Sources List */}
           {sources.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[var(--border-ink)] p-8 text-center text-sm text-[var(--ink-muted)]">
-              No videos watched in this folder yet. Paste a YouTube link above to test it.
+              No videos watched for this topic yet. Paste a YouTube link above to start.
             </div>
           ) : (
             <div className="space-y-4">
               {sources.map((src) => (
                 <article
                   key={src.id}
-                  className="rounded-2xl border-1.5 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-5 shadow-[var(--shadow-card)]"
+                  className="rounded-2xl border border-[var(--border-ink)] bg-[var(--paper-elevated)] p-5 shadow-[var(--shadow-card)]"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
                     <div>
@@ -757,7 +510,7 @@ export function FolderDetailPage() {
                                 : src.status === 'failed'
                                   ? 'var(--vermilion)'
                                   : 'var(--sand-deep)',
-                            color: src.status === 'failed' ? 'var(--paper-pure)' : 'var(--ink)',
+                            color: src.status === 'ready' || src.status === 'failed' ? 'var(--lime-ink)' : 'var(--ink)',
                           }}
                         >
                           {src.status}
@@ -814,13 +567,13 @@ export function FolderDetailPage() {
                                     href={tsUrl}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-[var(--ink)] text-[var(--lime)]"
+                                    className="inline-flex items-center gap-1 font-mono text-xs font-bold px-2 py-0.5 rounded chip-on"
                                   >
                                     <Clock size={10} />
                                     {fmtTs(m.timestampSec)}
                                   </a>
                                 ) : (
-                                  <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                                  <span className="font-mono text-xs text-[var(--ink-muted)]">
                                     {fmtTs(m.timestampSec)}
                                   </span>
                                 )}
@@ -883,7 +636,7 @@ export function FolderDetailPage() {
               {pendingCards.map((c) => (
                 <div
                   key={c.id}
-                  className="rounded-2xl border-2 border-[var(--cobalt)] bg-[var(--paper-elevated)] p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+                  className="rounded-2xl border border-[var(--cobalt)] bg-[var(--paper-elevated)] p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
                 >
                   <div className="space-y-1.5 flex-1">
                     <span className="text-xs font-bold px-2 py-0.5 rounded bg-[var(--cobalt-soft)] text-[var(--cobalt)]">
@@ -919,11 +672,12 @@ export function FolderDetailPage() {
           {/* Add Custom Card */}
           <form
             onSubmit={handleAddCard}
-            className="rounded-2xl border-1.5 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-5 space-y-3"
+            className="rounded-2xl border border-[var(--border-ink)] bg-[var(--paper-elevated)] p-5 space-y-3"
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-base">Add Atomic Recall Card</h2>
+              <h2 className="font-display text-base">Add a recall card</h2>
               <select
+                aria-label="Card type"
                 value={cardType}
                 onChange={(e) => setCardType(e.target.value as 'recall' | 'interview' | 'scenario')}
                 className="rounded-lg border border-[var(--border-soft)] bg-[var(--paper)] px-2.5 py-1 text-xs font-semibold"
@@ -946,18 +700,18 @@ export function FolderDetailPage() {
               required
               value={cardBack}
               onChange={(e) => setCardBack(e.target.value)}
-              placeholder="Canonical answer & key mechanism…"
+              placeholder="Answer and key mechanism…"
               className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--paper)] px-3 py-2 text-sm"
             />
             <button type="submit" className="btn-lime text-xs py-2 px-4">
               <Plus size={14} />
-              Add card to FSRS
+              Add card
             </button>
           </form>
 
           {/* Active Cards */}
           <div className="space-y-2.5">
-            <h2 className="font-display text-base">Active FSRS Cards ({activeCards.length})</h2>
+            <h2 className="font-display text-base">Cards in recall ({activeCards.length})</h2>
             {activeCards.map((c) => (
               <div
                 key={c.id}

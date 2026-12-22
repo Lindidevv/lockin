@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { motion, useReducedMotion } from 'motion/react';
-import { BRAND } from '../../shared/brand';
 import { KineticButton } from '../components/KineticButton';
-import { LockinMascot, LockinWordmark } from '../components/LockinMascot';
+import { LockinWordmark } from '../components/LockinMascot';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
 
@@ -22,7 +20,6 @@ declare global {
 export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const reduce = useReducedMotion();
   const { setUser } = useAuth();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -92,137 +89,84 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
     }
   }
 
+  const signup = mode === 'signup';
+
   return (
-    <div className="min-h-screen bg-dot-paper flex flex-col justify-center px-4 py-12">
-      <motion.div
-        initial={reduce ? false : { opacity: 0, y: 18 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: [0.23, 1, 0.32, 1] }}
-        className="max-w-md w-full mx-auto"
-      >
-        <div className="flex items-center justify-between mb-6">
-          <Link to="/" className="inline-flex items-center gap-2">
-            <LockinWordmark size="md" />
+    <div className="gate">
+      <header className="gate-bar">
+        <Link to="/">
+          <LockinWordmark size="md" />
+        </Link>
+        <div>
+          <Link to={signup ? '/login' : '/signup'} className="text-link">
+            {signup ? 'Log in instead' : 'Create an account'}
           </Link>
-          <LockinMascot size={52} />
         </div>
+      </header>
+      <main className="gate-auth">
+        <div>
+          <h1>{signup ? 'Make room to remember.' : 'Step back in.'}</h1>
+          <p className="lede">
+            {signup
+              ? 'Your topics, notes, videos and review schedule stay private to your account.'
+              : 'Your topics are where you left them.'}
+          </p>
 
-        <div className="folder-tab-shell">
-          <div className="folder-tab-ear bg-[var(--lime)] text-[var(--lime-ink)]">
-            {mode === 'signup' ? 'New Workspace' : 'Welcome Back'}
-          </div>
-          <div className="folder-tab-body p-6 sm:p-8">
-            <h1 className="font-display text-2xl sm:text-3xl text-[var(--ink)] mb-1.5">
-              {mode === 'signup' ? 'Create your memory vault' : 'Log in to your radar'}
-            </h1>
-            <p className="text-sm text-[var(--ink-muted)] mb-6">
-              {mode === 'signup'
-                ? 'Your folders, notes, videos, and FSRS schedule stay completely private to your account.'
-                : 'Pick up right where your forgetting curve left off.'}
-            </p>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {mode === 'signup' && (
-                <div>
-                  <label htmlFor="auth-name" className="block text-sm font-medium mb-1">
-                    Name
-                  </label>
-                  <input
-                    id="auth-name"
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Lind"
-                    className="w-full rounded-xl border border-[var(--border-ink)] bg-[var(--paper)] px-3.5 py-2.5 text-sm text-[var(--ink)]"
-                  />
-                </div>
-              )}
-
-              <div>
-                <label htmlFor="auth-email" className="block text-sm font-medium mb-1">
-                  Email
-                </label>
+          <form onSubmit={handleSubmit}>
+            {signup && (
+              <label className="field">
+                Name
                 <input
-                  id="auth-email"
-                  type="email"
+                  type="text"
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@domain.com"
-                  className="w-full rounded-xl border border-[var(--border-ink)] bg-[var(--paper)] px-3.5 py-2.5 text-sm text-[var(--ink)]"
+                  autoComplete="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
                 />
-              </div>
+              </label>
+            )}
+            <label className="field">
+              Email
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              Password
+              <input
+                type="password"
+                required
+                minLength={8}
+                autoComplete={signup ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={signup ? 'At least 8 characters' : undefined}
+              />
+            </label>
 
-              <div>
-                <label htmlFor="auth-password" className="block text-sm font-medium mb-1">
-                  Password
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={mode === 'signup' ? 'At least 8 characters' : 'Your password'}
-                  className="w-full rounded-xl border border-[var(--border-ink)] bg-[var(--paper)] px-3.5 py-2.5 text-sm text-[var(--ink)]"
-                />
-              </div>
+            {signup && turnstileSiteKey && <div ref={turnstileRef} />}
 
-              {mode === 'signup' && turnstileSiteKey && (
-                <div ref={turnstileRef} className="pt-1" />
-              )}
-
-              {error && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-[var(--vermilion)] bg-[var(--vermilion-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--vermilion)]"
-                >
-                  {error}
-                </div>
-              )}
-
-              <KineticButton type="submit" disabled={submitting} size="md" className="w-full">
-                {submitting
-                  ? 'Working…'
-                  : mode === 'signup'
-                    ? 'Create account & launch'
-                    : 'Sign in'}
-              </KineticButton>
-            </form>
-
-            {googleOAuthEnabled && (
-              <div className="mt-4">
-                <a
-                  href="/api/auth/google"
-                  className="btn-ghost w-full py-2.5 text-sm font-semibold border-[var(--border-ink)]"
-                >
-                  Continue with Google
-                </a>
-              </div>
+            {error && (
+              <p role="alert" className="mind-error" style={{ margin: 0 }}>
+                {error}
+              </p>
             )}
 
-            <div className="mt-5 pt-5 border-t border-[var(--border-soft)] text-center text-sm text-[var(--ink-muted)]">
-              {mode === 'signup' ? (
-                <>
-                  Already have an account?{' '}
-                  <Link to="/login" className="font-semibold text-[var(--ink)] underline">
-                    Log in
-                  </Link>
-                </>
-              ) : (
-                <>
-                  New to {BRAND.name}?{' '}
-                  <Link to="/signup" className="font-semibold text-[var(--ink)] underline">
-                    Create a free workspace
-                  </Link>
-                </>
-              )}
-            </div>
-          </div>
+            <KineticButton type="submit" disabled={submitting} size="lg" className="w-full">
+              {submitting ? 'Opening…' : signup ? 'Create account' : 'Log in'}
+            </KineticButton>
+            {googleOAuthEnabled && (
+              <a href="/api/auth/google" className="btn-ghost">
+                Continue with Google
+              </a>
+            )}
+          </form>
         </div>
-      </motion.div>
+      </main>
     </div>
   );
 }

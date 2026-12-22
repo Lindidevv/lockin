@@ -6,6 +6,7 @@ import { z } from 'zod';
 import * as schema from '../db/schema';
 import { repo } from '../db/repo';
 import { DOMAINS, PLAN_LIMITS, type DomainId, type PlanTier } from '../shared/brand';
+import { interleave } from '../shared/graph';
 import type { QuizAnswer, RadarSummary } from '../shared/types';
 import {
   authenticateImportToken,
@@ -36,10 +37,25 @@ import {
   watchVideoWithGemini,
 } from './gemini';
 import { commitQuota, getDailyQuotaUsage, refundQuota, reserveQuota } from './quota';
+import { registerLearnRoutes } from './learn-routes';
 import { seedStarterWorkspace } from './seed-starter';
 import type { AppVariables, Env } from './types';
 
 const DOMAIN_IDS = DOMAINS.map((d) => d.id) as [DomainId, ...DomainId[]];
+
+/**
+ * Waits for a video to be read. The person's open request keeps the work alive for as long as Gemini
+ * needs. Work left behind after a reply is cancelled after 30 seconds, which is too short for a video.
+ */
+async function untilDone(c: { executionCtx: { waitUntil(p: Promise<unknown>): void } }, job: Promise<string | null>) {
+  try {
+    // If the person closes the page, this still gives the work a little longer to finish.
+    c.executionCtx.waitUntil(job);
+  } catch {
+    // Outside a worker there is no context to hold on to.
+  }
+  return job;
+}
 
 export function createApp() {
   const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -448,6 +464,21 @@ export function createApp() {
   const NoteUpsertSchema = z.object({
     title: z.string().min(1).max(160),
     contentMd: z.string().max(100_000),
+    origin: z.enum(['', 'chatgpt', 'claude', 'gemini', 'video', 'other', 'file']).default(''),
+  });
+
+  app.get('/api/graph', async (c) => {
+    const auth = requireUser(c);
+    if (!auth) return c.json({ error: 'Unauthorized' }, 401);
+    return c.json(await repo.getGraph(c.get('db'), auth.user.id));
+  });
+
+  app.get('/api/notes/:id', async (c) => {
+    const auth = requireUser(c);
+    if (!auth) return c.json({ error: 'Unauthorized' }, 401);
+    const note = await repo.getNote(c.get('db'), auth.user.id, c.req.param('id'));
+    if (!note) return c.json({ error: 'Note not found' }, 404);
+    return c.json({ note });
   });
 
   app.post('/api/folders/:id/notes', async (c) => {
@@ -458,7 +489,8 @@ export function createApp() {
 
     const saved = await repo.upsertNote(c.get('db'), auth.user.id, {
       folderId: c.req.param('id'),
-      authorType: 'user',
+      authorType: ['', 'file'].includes(parsed.data.origin) ? 'user' : 'ai_summary',
+      origin: parsed.data.origin,
       title: parsed.data.title,
       contentMd: sanitizeMarkdown(parsed.data.contentMd),
     });
@@ -525,7 +557,7 @@ export function createApp() {
         repo.listSources(db, auth.user.id, folderId),
       ]);
       const userNotesMd = folderNotes
-        .filter((n) => n.authorType === 'user')
+        .filter((n) => n.authorType !== 'ai_verified')
         .map((n) => `# ${n.title}\n${n.contentMd}`)
         .join('\n\n---\n\n');
       const sourcesMd = folderSources
@@ -639,6 +671,7 @@ export function createApp() {
           folderId,
           authorType: 'ai_verified',
           title: `Video Notes — ${hit.title}`,
+          origin: 'video',
           contentMd: hit.aiReferenceMd,
           sourceIds: [sourceId],
         },
@@ -751,6 +784,7 @@ export function createApp() {
             folderId,
             authorType: 'ai_verified',
             title: `Video Notes — ${analysis.title}`,
+            origin: 'video',
             contentMd: analysis.aiReferenceMd,
             sourceIds: [sourceId],
           },
@@ -776,6 +810,7 @@ export function createApp() {
         }
 
         await commitQuota(db, auth.user.id, sourceId);
+        return null;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Video analysis failed';
         await db
@@ -783,17 +818,12 @@ export function createApp() {
           .set({ status: 'failed', errorMessage: msg, updatedAt: Date.now() })
           .where(and(eq(schema.sources.userId, auth.user.id), eq(schema.sources.id, sourceId)));
         await refundQuota(db, auth.user.id, sourceId);
+        return msg;
       }
     })();
 
-    // Cloudflare Workers executionCtx.waitUntil keeps background analysis running cleanly
-    try {
-      c.executionCtx.waitUntil(jobPromise);
-    } catch {
-      await jobPromise;
-    }
-
-    return c.json({ sourceId, status: 'watching', cached: false }, 202);
+    const error = await untilDone(c, jobPromise);
+    return c.json({ sourceId, status: error ? 'failed' : 'ready', error, cached: false }, 201);
   });
 
   const HttpUrlSchema = z
@@ -867,6 +897,7 @@ export function createApp() {
         folderId,
         authorType: 'ai_verified',
         title: `Transcript Breakdown — ${analysis.title || parsed.data.title}`,
+        origin: 'video',
         contentMd: analysis.aiReferenceMd,
         sourceIds: [sourceId],
       });
@@ -977,6 +1008,7 @@ export function createApp() {
           folderId,
           authorType: 'ai_verified',
           title: `Clip Notes — ${analysis.title || file.name}`,
+          origin: 'video',
           contentMd: analysis.aiReferenceMd,
           sourceIds: [sourceId],
         });
@@ -994,16 +1026,19 @@ export function createApp() {
           });
         }
         await commitQuota(db, auth.user.id, sourceId);
+        return null;
       } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Clip analysis failed';
         await db
           .update(schema.sources)
           .set({
             status: 'failed',
-            errorMessage: err instanceof Error ? err.message : 'Clip analysis failed',
+            errorMessage: msg,
             updatedAt: Date.now(),
           })
           .where(and(eq(schema.sources.userId, auth.user.id), eq(schema.sources.id, sourceId)));
         await refundQuota(db, auth.user.id, sourceId);
+        return msg;
       } finally {
         if (c.env.MEDIA_BUCKET) {
           await c.env.MEDIA_BUCKET.delete(r2Key).catch(() => {});
@@ -1011,13 +1046,8 @@ export function createApp() {
       }
     })();
 
-    try {
-      c.executionCtx.waitUntil(jobPromise);
-    } catch {
-      await jobPromise;
-    }
-
-    return c.json({ sourceId, status: 'watching' }, 202);
+    const error = await untilDone(c, jobPromise);
+    return c.json({ sourceId, status: error ? 'failed' : 'ready', error }, 201);
   });
 
   app.get('/api/sources/:id', async (c) => {
@@ -1134,29 +1164,25 @@ export function createApp() {
     const auth = requireUser(c);
     if (!auth) return c.json({ error: 'Unauthorized' }, 401);
     const folderId = c.req.query('folderId') || undefined;
-    const includeAll = c.req.query('mode') === 'cram';
+    const mix = c.req.query('mode') === 'mix';
+    const includeAll = mix || c.req.query('mode') === 'cram';
 
     const all = await repo.listCards(c.get('db'), auth.user.id, {
       folderId,
       status: ['active', 'leech'],
       dueOnly: !includeAll,
-      limit: 60,
+      limit: mix ? 400 : 60,
     });
 
-    // Respect dailyNewCardCap on brand-new cards (reps === 0)
+    // Respect dailyNewCardCap on brand-new cards (reps === 0). Mixed recall takes turns first, so one
+    // big new topic cannot use up the cap for all the others.
+    const weakest = all.sort((a, b) => a.retrievability - b.retrievability);
     let newSeen = 0;
-    const queue = all
-      .filter((card) => {
-        if (card.reps === 0) {
-          newSeen++;
-          return newSeen <= auth.user.dailyNewCardCap;
-        }
-        return true;
-      })
-      .sort((a, b) => a.retrievability - b.retrievability)
-      .slice(0, 25);
+    const queue = (mix ? interleave(weakest) : weakest).filter(
+      (card) => card.reps > 0 || ++newSeen <= auth.user.dailyNewCardCap,
+    );
 
-    return c.json({ cards: queue });
+    return c.json({ cards: (mix ? interleave(queue) : queue).slice(0, 25) });
   });
 
   app.post('/api/drill/grade', async (c) => {
@@ -1191,7 +1217,7 @@ export function createApp() {
         userAnswerText: z.string().max(4000).optional(),
         aiScore: z.number().int().min(0).max(100).optional(),
         aiFeedback: z.string().max(1000).optional(),
-        durationMs: z.number().int().min(0).max(600_000).optional(),
+        durationMs: z.number().int().min(0).transform((ms) => Math.min(ms, 600_000)).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'Invalid review submission' }, 400);
@@ -1535,6 +1561,9 @@ export function createApp() {
           contentMd: z.string().min(1).max(80_000),
           authorType: z.enum(['user', 'ai_verified']).default('user'),
           contentHash: z.string().min(8).max(128),
+          links: z.array(z.string().min(1).max(200)).max(200).optional(),
+          /** No other page in this sync has the same topic and title, so an older copy can be replaced. */
+          unique: z.boolean().default(false),
           cards: z
             .array(
               z.object({
@@ -1581,30 +1610,25 @@ export function createApp() {
         folderCache.set(item.folderName, folderId);
       }
 
-      const existing = await db
-        .select({ id: schema.notes.id })
-        .from(schema.notes)
-        .where(
-          and(
-            eq(schema.notes.userId, owner.id),
-            eq(schema.notes.folderId, folderId),
-            eq(schema.notes.contentHash, item.contentHash),
-          ),
-        )
-        .limit(1);
-
-      if (existing[0]) {
+      const existing = await repo.findNoteByHash(db, owner.id, folderId, item.contentHash);
+      if (existing) {
+        if (item.links) await repo.setNoteLinks(db, owner.id, existing.id, item.links);
         skippedNotes++;
         continue;
       }
 
+      const older = item.unique ? await repo.findUntouchedVaultNote(db, owner.id, folderId, item.title) : null;
       await repo.upsertNote(db, owner.id, {
+        id: older ?? undefined,
         folderId,
         authorType: item.authorType,
         title: item.title,
         contentMd: sanitizeMarkdown(item.contentMd),
         contentHash: item.contentHash,
+        origin: 'vault',
+        links: item.links,
       });
+      if (older && item.links) await repo.setNoteLinks(db, owner.id, older, item.links);
       importedNotes++;
 
       if (item.cards) {
@@ -1629,6 +1653,8 @@ export function createApp() {
       importedCards,
     });
   });
+
+  registerLearnRoutes(app, { requireUser, resolveGeminiKey });
 
   // Fallback to Cloudflare Static Assets (SPA)
   app.all('*', async (c) => {

@@ -137,49 +137,34 @@ export function LockinMascot({
   );
 }
 
-/**
- * Custom Wordmark where the "O" is a tactile scalloped padlock badge.
- */
+/** Wordmark. The "O" is a cell body with its dendrites reaching into the word. */
 export function LockinWordmark({
   size = 'md',
-  light = false,
 }: {
   size?: 'sm' | 'md' | 'lg';
   light?: boolean;
 }) {
-  const textClass =
-    size === 'lg' ? 'text-2xl sm:text-3xl' : size === 'sm' ? 'text-lg' : 'text-xl sm:text-2xl';
-  const badgeSize = size === 'lg' ? 28 : size === 'sm' ? 19 : 23;
-
+  const px = size === 'lg' ? 30 : size === 'sm' ? 20 : 24;
   return (
     <span
-      className={`inline-flex items-center font-display tracking-tight leading-none select-none ${textClass}`}
-      style={{ color: light ? 'var(--paper-pure)' : 'var(--ink)' }}
+      className="inline-flex items-center font-display select-none leading-none"
+      style={{ color: 'var(--ink)', fontSize: px, fontWeight: 700, letterSpacing: '-0.02em' }}
     >
-      <span>L</span>
-      <span
-        className="inline-flex items-center justify-center mx-[1px] -translate-y-[1px]"
-        style={{ width: badgeSize, height: badgeSize }}
-        aria-hidden="true"
-      >
-        <svg viewBox="0 0 36 36" width={badgeSize} height={badgeSize}>
-          <path
-            d="M18 2 L22 5.5 L27 4.2 L28.8 9 L33.5 11 L32.2 16 L35 20.2 L31.2 23.8 L31.8 29 L26.8 30.2 L24 34.5 L19.2 32.5 L15 35 L11.8 30.8 L6.6 30.6 L6.2 25.4 L2 22.4 L4.2 17.6 L2.4 12.6 L7.2 10.2 L8.2 5 L13.4 5.8 Z"
-            fill="var(--vermilion)"
-            stroke="var(--ink)"
-            strokeWidth="2"
-          />
-          <rect x="13" y="16" width="10" height="8" rx="2.5" fill="var(--lime)" stroke="var(--ink)" strokeWidth="1.8" />
-          <path
-            d="M15 16 V13 C15 10.5 21 10.5 21 13 V16"
-            fill="none"
-            stroke="var(--paper-pure)"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-          />
-        </svg>
-      </span>
-      <span>CKIN</span>
+      <span className="sr-only">LOCKIN</span>
+      <span aria-hidden="true">L</span>
+      <svg viewBox="0 0 36 36" width={px * 1.06} height={px * 1.06} aria-hidden="true" className="mx-[1px]">
+        <g stroke="var(--lime)" strokeWidth="3" strokeLinecap="round" fill="none">
+          <path d="M18 18 C15 11 17 7 12 2" />
+          <path d="M18 18 C24 14 26 9 32 7" />
+          <path d="M18 18 C25 20 28 25 34 25" />
+          <path d="M18 18 C18 26 21 29 19 34" />
+          <path d="M18 18 C11 21 9 26 4 29" />
+          <path d="M18 18 C11 17 8 13 2 14" />
+        </g>
+        <circle cx="18" cy="18" r="8.5" fill="var(--lime)" />
+        <circle cx="18" cy="18" r="3.4" fill="var(--lime-ink)" />
+      </svg>
+      <span aria-hidden="true">CKIN</span>
     </span>
   );
 }

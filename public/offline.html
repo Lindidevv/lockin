@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1c0a11" />
+    <title>LockIn: no connection</title>
+    <style>
+      body { display: grid; align-content: end; min-height: 100svh; margin: 0; padding: 32px 24px calc(48px + env(safe-area-inset-bottom)); box-sizing: border-box; background: radial-gradient(90% 90% at 50% 40%, #3f1a22, #1f0d14 60%, #140a0f); color: #fbeadb; font: 17px/1.5 system-ui, sans-serif; }
+      h1 { margin: 0 0 14px; font-size: 2.6rem; line-height: 1; letter-spacing: -0.026em; }
+      p { margin: 0 0 28px; max-width: 36ch; }
+      button { justify-self: start; min-height: 48px; padding: 0 24px; border: 0; border-radius: 14px; background: #ffc06a; color: #2b0e12; font: 600 17px system-ui, sans-serif; }
+      button:focus-visible { outline: 3px solid #fbeadb; outline-offset: 3px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>No connection.</h1>
+      <p>Your cortex is safe. Get back online and it opens where you left it.</p>
+      <button type="button" onclick="location.reload()">Try again</button>
+    </main>
+  </body>
+</html>

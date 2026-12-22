@@ -5,7 +5,8 @@ import { ArrowLeft, ExternalLink, Sparkles, Zap } from 'lucide-react';
 import type { CardDTO } from '../../shared/types';
 import { MarkdownView } from '../components/MarkdownView';
 import { MasteryStamp } from '../components/MasteryStamp';
-import { api } from '../lib/api';
+import { useCortex } from '../cortex/stage';
+import { api, ApiError } from '../lib/api';
 
 function formatTimestamp(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -13,15 +14,32 @@ function formatTimestamp(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+type Confidence = 'guess' | 'fair' | 'certain';
+const CONFIDENCE: { id: Confidence; label: string }[] = [
+  { id: 'guess', label: 'Guessing' },
+  { id: 'fair', label: 'Fairly sure' },
+  { id: 'certain', label: 'Certain' },
+];
+
 export function DrillArenaPage() {
   const navigate = useNavigate();
   const reduce = useReducedMotion();
+  const cortex = useCortex();
   const [params] = useSearchParams();
   const folderId = params.get('folderId') || undefined;
   const cram = params.get('mode') === 'cram';
+  const mix = params.get('mode') === 'mix';
 
-  const [queue, setQueue] = useState<CardDTO[]>([]);
+  // A forgotten card comes back at the end of the session, as practice that is not scheduled twice.
+  const [queue, setQueue] = useState<(CardDTO & { again?: boolean })[]>([]);
+  const [sure, setSure] = useState<Confidence | null>(null);
+  const [certain, setCertain] = useState({ said: 0, right: 0 });
+  const [lesson, setLesson] = useState<string | null>(null);
   const [idx, setIdx] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  // The card on screen now, for answers that arrive after the person has moved on.
+  const idxRef = useRef(0);
+  idxRef.current = idx;
   const [loading, setLoading] = useState(true);
   const [revealed, setRevealed] = useState(false);
   const [userAnswer, setUserAnswer] = useState('');
@@ -42,13 +60,17 @@ export function DrillArenaPage() {
   const loadQueue = useCallback(async () => {
     setLoading(true);
     try {
-      let res = await api.drillQueue({ folderId, cram });
+      let res = await api.drillQueue({ folderId, cram, mix });
       if (res.cards.length === 0 && !cram) {
         // Offer cram fallback automatically if zero due cards
         res = await api.drillQueue({ folderId, cram: true });
       }
       setQueue(res.cards);
       setIdx(0);
+      setSure(null);
+      setLesson(null);
+      setCertain({ said: 0, right: 0 });
+      setReviewedCount(0);
       setRevealed(false);
       setUserAnswer('');
       setAiGrade(null);
@@ -56,7 +78,7 @@ export function DrillArenaPage() {
     } finally {
       setLoading(false);
     }
-  }, [folderId, cram]);
+  }, [folderId, cram, mix]);
 
   useEffect(() => {
     void loadQueue();
@@ -68,10 +90,15 @@ export function DrillArenaPage() {
   const handleGrade = useCallback(async () => {
     if (!current || !userAnswer.trim() || grading) return;
     setGrading(true);
+    setError(null);
+    const asked = idxRef.current;
     try {
       const res = await api.gradeDrill(current.id, userAnswer.trim());
+      if (idxRef.current !== asked) return;
       setAiGrade(res.grade);
       setRevealed(true);
+    } catch (err) {
+      if (idxRef.current === asked) setError(err instanceof ApiError ? err.message : 'Your answer could not be checked. Press Space to see it.');
     } finally {
       setGrading(false);
     }
@@ -81,42 +108,65 @@ export function DrillArenaPage() {
     async (rating: 1 | 2 | 3 | 4) => {
       if (!current || submitting) return;
       setSubmitting(true);
+      setError(null);
       try {
-        await api.submitReview({
-          cardId: current.id,
-          rating,
-          userAnswerText: userAnswer.trim() || undefined,
-          aiScore: aiGrade?.score,
-          aiFeedback: aiGrade?.feedback,
-          durationMs: Date.now() - startedAtRef.current,
-        });
-        setReviewedCount((c) => c + 1);
+        if (!current.again) {
+          await api.submitReview({
+            cardId: current.id,
+            rating,
+            userAnswerText: userAnswer.trim() || undefined,
+            aiScore: aiGrade?.score,
+            aiFeedback: aiGrade?.feedback,
+            durationMs: Math.min(600_000, Date.now() - startedAtRef.current),
+          });
+          setReviewedCount((c) => c + 1);
+          if (sure === 'certain') setCertain((c) => ({ said: c.said + 1, right: c.right + (rating >= 3 ? 1 : 0) }));
+        }
+        cortex.fire((rating - 1) / 3);
+        if (rating === 1) setQueue((prev) => [...prev, { ...current, again: true }]);
+        setLesson(
+          rating === 1 && sure === 'certain'
+            ? 'You were certain and it was wrong. Those corrections stick best, so this card comes back before you finish.'
+            : rating === 1
+              ? 'That one comes back before you finish.'
+              : sure === 'guess' && rating >= 3
+                ? 'You called that a guess and got it. You know more than you think.'
+                : null,
+        );
+        setSure(null);
         setIdx((i) => i + 1);
         setRevealed(false);
         setUserAnswer('');
         setAiGrade(null);
         setReexplainNote(null);
         startedAtRef.current = Date.now();
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : 'That rating was not saved. Try again.');
       } finally {
         setSubmitting(false);
       }
     },
-    [current, submitting, userAnswer, aiGrade],
+    [current, submitting, userAnswer, aiGrade, cortex, sure],
   );
 
   const handleReexplain = useCallback(async () => {
     if (!current || reexplaining) return;
     setReexplaining(true);
     setReexplainNote(null);
+    setError(null);
+    const asked = idxRef.current;
     try {
       const res = await api.reexplainCard(current.id);
-      setQueue((prev) => prev.map((c) => (c.id === current.id ? res.card : c)));
+      setQueue((prev) => prev.map((c) => (c.id === current.id ? { ...res.card, again: c.again } : c)));
+      if (idxRef.current !== asked) return;
       setRevealed(true);
       setReexplainNote(
         res.usedAi
           ? 'Card simplified with an AI mental model and leech status reset.'
           : 'Card simplified with core summary. Add a Gemini key in Settings for AI analogies.',
       );
+    } catch (err) {
+      if (idxRef.current === asked) setError(err instanceof ApiError ? err.message : 'The card could not be rewritten. Try again.');
     } finally {
       setReexplaining(false);
     }
@@ -135,10 +185,16 @@ export function DrillArenaPage() {
         return;
       }
       if (!current) return;
+      // Space on a focused button presses that button.
+      if (e.code === 'Space' && target?.closest('button')) return;
       if (e.code === 'Space' && !revealed) {
         e.preventDefault();
         setRevealed(true);
-      } else if (revealed && ['1', '2', '3', '4'].includes(e.key)) {
+      } else if (!revealed && !e.repeat && ['1', '2', '3'].includes(e.key)) {
+        e.preventDefault();
+        setSure(CONFIDENCE[Number(e.key) - 1].id);
+        setRevealed(true);
+      } else if (revealed && !e.repeat && ['1', '2', '3', '4'].includes(e.key)) {
         e.preventDefault();
         void handleRate(Number(e.key) as 1 | 2 | 3 | 4);
       }
@@ -150,20 +206,20 @@ export function DrillArenaPage() {
   if (loading) {
     return (
       <div className="py-16 text-center text-sm text-[var(--ink-muted)]">
-        Preparing FSRS-5 recall queue…
+        Gathering what is due…
       </div>
     );
   }
 
   if (queue.length === 0) {
     return (
-      <div className="max-w-lg mx-auto text-center py-14 px-6 rounded-3xl border-2 border-[var(--border-ink)] bg-[var(--paper-elevated)]">
-        <h1 className="font-display text-2xl mb-2">No active cards to drill yet</h1>
+      <div className="max-w-lg mx-auto text-center py-14 px-6 rounded-[20px] border border-[var(--border-soft)] bg-[var(--paper-elevated)]">
+        <h1 className="font-display text-2xl mb-2">Nothing to recall yet</h1>
         <p className="text-sm text-[var(--ink-muted)] mb-6">
-          Open a folder to add cards manually, verify your notes with AI, or watch a YouTube video.
+          Open a topic to write cards, check your notes with AI, or learn from a video.
         </p>
         <Link to="/app" className="btn-lime">
-          Go to Folders
+          Back to the cortex
         </Link>
       </div>
     );
@@ -172,8 +228,12 @@ export function DrillArenaPage() {
   if (isDone) {
     return (
       <MasteryStamp
-        title="Daily recall locked in."
-        subtitle="FSRS-5 updated stability & next review intervals for every concept you drilled."
+        title="Recall complete."
+        subtitle={
+          certain.said > 0
+            ? `You were certain ${certain.said} ${certain.said === 1 ? 'time' : 'times'} and right ${certain.right}. Each card now has a new review date.`
+            : 'Each one now has a new review date, set just before you would forget it.'
+        }
         reviewedCount={reviewedCount}
         onContinue={() => navigate('/app')}
       />
@@ -187,19 +247,20 @@ export function DrillArenaPage() {
       : current.sourceUrl;
 
   return (
-    <div className="max-w-3xl mx-auto">
+    <div className="max-w-3xl mx-auto drill">
+      <h1 className="sr-only">Recall</h1>
       <div className="flex items-center justify-between gap-3 mb-4">
         <Link
           to={folderId ? `/app/folders/${folderId}` : '/app'}
           className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
         >
           <ArrowLeft size={15} />
-          Exit drill
+          Leave recall
         </Link>
 
         <div className="text-xs font-medium tabular-nums text-[var(--ink-muted)]">
-          Card {idx + 1} / {queue.length} · Retention now:{' '}
-          <strong className="text-[var(--ink)]">{current.retrievability}%</strong>
+          {mix ? 'Mixed recall, card' : 'Card'} {idx + 1} of {queue.length},{' '}
+          <strong className="text-[var(--ink)]">{current.again ? 'second try' : `${current.retrievability}% held`}</strong>
         </div>
       </div>
 
@@ -211,20 +272,32 @@ export function DrillArenaPage() {
         />
       </div>
 
+      {error && (
+        <p role="alert" className="mind-error">
+          {error}
+        </p>
+      )}
+
+      {lesson && (
+        <p role="status" className="drill-lesson">
+          {lesson}
+        </p>
+      )}
+
       {/* Active Drill Card — Fast 140ms slide so 0ms keyboard flow is never slowed */}
       <motion.div
-        key={current.id}
+        key={`${current.id}-${idx}`}
         initial={reduce ? false : { opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.15, ease: [0.23, 1, 0.32, 1] }}
-        className="rounded-3xl border-2 border-[var(--border-ink)] bg-[var(--paper-elevated)] p-6 sm:p-8 shadow-[var(--shadow-hard-lg)]"
+        className="rounded-[20px] border border-[var(--border-soft)] bg-[var(--paper-elevated)] p-6 sm:p-8 shadow-[var(--shadow-hard-lg)]"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-md bg-[var(--sand)] text-[var(--ink)]">
-              {current.folderName ?? 'Folder'}
+              {current.folderName ?? 'Topic'}
             </span>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-[var(--ink)] text-[var(--lime)]">
+            <span className="text-xs font-semibold px-2 py-0.5 rounded chip-on">
               {current.cardType}
             </span>
             {current.status === 'leech' && (
@@ -270,19 +343,30 @@ export function DrillArenaPage() {
           <div className="space-y-3">
             <textarea
               rows={3}
+              maxLength={4000}
               value={userAnswer}
               onChange={(e) => setUserAnswer(e.target.value)}
-              placeholder="Type your recall from memory first (Ctrl+Enter for AI rubric check, or press Space to reveal directly)…"
+              placeholder="Say it from memory before you look. Ctrl+Enter checks it with AI."
               className="w-full rounded-2xl border border-[var(--border-ink)] bg-[var(--paper)] p-3.5 text-sm text-[var(--ink)] resize-y"
             />
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setRevealed(true)}
-                className="btn-ink text-sm px-5 py-2.5"
-              >
-                Reveal Answer <span className="text-xs opacity-70 ml-1">[Space]</span>
-              </button>
+              <div className="drill-sure" role="group" aria-label="Show the answer. How sure are you?">
+                <span>
+                  How sure are you? <kbd>Space</kbd> skips
+                </span>
+                {CONFIDENCE.map((c, i) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      setSure(c.id);
+                      setRevealed(true);
+                    }}
+                  >
+                    {c.label} <kbd>{i + 1}</kbd>
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 onClick={() => void handleGrade()}
@@ -290,7 +374,7 @@ export function DrillArenaPage() {
                 className="btn-lime text-sm px-5 py-2.5 disabled:opacity-45"
               >
                 <Sparkles size={15} />
-                {grading ? 'Grading recall…' : 'Check with AI Rubric'}
+                {grading ? 'Grading recall…' : 'Check with AI'}
               </button>
             </div>
           </div>
@@ -335,7 +419,7 @@ export function DrillArenaPage() {
             <div className="rounded-2xl bg-[var(--paper)] border border-[var(--border-soft)] p-4">
               <div className="flex items-center justify-between gap-2 mb-2">
                 <div className="text-xs font-bold text-[var(--ink-subtle)]">
-                  Canonical answer
+                  Answer
                 </div>
                 <button
                   type="button"
@@ -351,8 +435,8 @@ export function DrillArenaPage() {
             </div>
 
             <div>
-              <div className="text-xs font-mono text-[var(--ink-muted)] mb-2">
-                Rate how honestly you recalled this (keys 1–4):
+              <div className="text-sm text-[var(--ink-muted)] mb-2">
+                How well did it come back? Keys 1 to 4.
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 {(
@@ -373,7 +457,7 @@ export function DrillArenaPage() {
                       className="rounded-2xl border-2 px-3.5 py-3 text-left cursor-pointer transition-transform duration-100 active:scale-[0.97]"
                       style={{
                         borderColor: isRec ? btn.accent : 'var(--border-ink)',
-                        backgroundColor: isRec ? 'var(--lime)' : 'var(--paper)',
+                        backgroundColor: isRec ? 'var(--sand-deep)' : 'var(--paper)',
                       }}
                     >
                       <div className="flex items-center justify-between">

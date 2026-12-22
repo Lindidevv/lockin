@@ -59,7 +59,7 @@ export function FolderRetentionChart({ history, thresholdPct }: FolderRetentionC
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-24 overflow-visible"
         role="img"
-        aria-label={`Folder retention history ending at ${latest.retentionPct}%`}
+        aria-label={`Topic retention history ending at ${latest.retentionPct}%`}
       >
         {/* Auto-quiz danger threshold */}
         <line

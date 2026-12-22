@@ -1,8 +1,11 @@
 import type { DomainId } from '../../shared/brand';
+import type { KnowledgeGraph } from '../../shared/graph';
+import type { GameDTO, LessonDTO, LessonListItem } from '../../shared/learn';
 import type {
   CardDTO,
   FolderWithHealth,
   NoteDTO,
+  NoteOrigin,
   QuizSessionDTO,
   RadarSummary,
   RetentionHistoryPoint,
@@ -32,6 +35,14 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
   }
   return data;
+}
+
+export interface RecallGrade {
+  score: number;
+  passed: boolean;
+  recommendedRating: 1 | 2 | 3 | 4;
+  feedback: string;
+  missedPoints: string[];
 }
 
 export const api = {
@@ -82,7 +93,7 @@ export const api = {
     }>(`/api/folders/${encodeURIComponent(id)}/retention-history`),
 
   // Notes
-  createNote: (folderId: string, payload: { title: string; contentMd: string }) =>
+  createNote: (folderId: string, payload: { title: string; contentMd: string; origin?: NoteOrigin }) =>
     req<{ note: NoteDTO }>(`/api/folders/${encodeURIComponent(folderId)}/notes`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -100,9 +111,40 @@ export const api = {
       { method: 'POST' },
     ),
 
+  getNote: (noteId: string) => req<{ note: NoteDTO }>(`/api/notes/${encodeURIComponent(noteId)}`),
+  suggestCards: (noteId: string) =>
+    req<{ proposed: number }>(`/api/notes/${encodeURIComponent(noteId)}/cards`, { method: 'POST' }),
+  graph: () => req<KnowledgeGraph>('/api/graph'),
+
+  // Lessons and games
+  createLesson: (payload: { question: string; noteId?: string }) =>
+    req<{ lesson: LessonDTO }>('/api/lessons', { method: 'POST', body: JSON.stringify(payload) }),
+  createGame: (payload: { question: string; noteId?: string }) =>
+    req<{ game: GameDTO }>('/api/games', { method: 'POST', body: JSON.stringify(payload) }),
+  listLessons: () => req<{ lessons: LessonListItem[] }>('/api/lessons'),
+  getLesson: (id: string) =>
+    req<{ lesson?: LessonDTO; game?: GameDTO }>(`/api/lessons/${encodeURIComponent(id)}`),
+  deleteLesson: (id: string) =>
+    req<{ ok: boolean }>(`/api/lessons/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  keepLesson: (id: string, payload: { folderId: string; cards: { frontMd: string; backMd: string }[] }) =>
+    req<{ note: NoteDTO; cards: number }>(`/api/lessons/${encodeURIComponent(id)}/keep`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  explainLesson: (id: string, answer: string) =>
+    req<{ grade: RecallGrade }>(`/api/lessons/${encodeURIComponent(id)}/explain`, {
+      method: 'POST',
+      body: JSON.stringify({ answer }),
+    }),
+  explainTopic: (folderId: string, answer: string) =>
+    req<{ grade: RecallGrade; missed: { id: string; frontMd: string; backMd: string }[]; checked: number }>(
+      `/api/folders/${encodeURIComponent(folderId)}/explain`,
+      { method: 'POST', body: JSON.stringify({ answer }) },
+    ),
+
   // Video & Transcript Sources
   addYouTubeSource: (folderId: string, payload: { url: string; titleHint?: string }) =>
-    req<{ sourceId: string; status: string; cached: boolean }>(
+    req<{ sourceId: string; status: string; error?: string | null; cached: boolean }>(
       `/api/folders/${encodeURIComponent(folderId)}/sources/youtube`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
@@ -117,7 +159,7 @@ export const api = {
   uploadVideoClip: (folderId: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
-    return req<{ sourceId: string; status: string }>(
+    return req<{ sourceId: string; status: string; error?: string | null }>(
       `/api/folders/${encodeURIComponent(folderId)}/sources/upload`,
       { method: 'POST', body: form },
     );
@@ -149,23 +191,16 @@ export const api = {
       `/api/cards/${encodeURIComponent(cardId)}/reexplain`,
       { method: 'POST' },
     ),
-  drillQueue: (opts?: { folderId?: string; cram?: boolean }) => {
+  drillQueue: (opts?: { folderId?: string; cram?: boolean; mix?: boolean }) => {
     const qs = new URLSearchParams();
     if (opts?.folderId) qs.set('folderId', opts.folderId);
     if (opts?.cram) qs.set('mode', 'cram');
+    else if (opts?.mix) qs.set('mode', 'mix');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return req<{ cards: CardDTO[] }>(`/api/drill/queue${suffix}`);
   },
   gradeDrill: (cardId: string, userAnswer: string) =>
-    req<{
-      grade: {
-        score: number;
-        passed: boolean;
-        recommendedRating: 1 | 2 | 3 | 4;
-        feedback: string;
-        missedPoints: string[];
-      };
-    }>('/api/drill/grade', {
+    req<{ grade: RecallGrade }>('/api/drill/grade', {
       method: 'POST',
       body: JSON.stringify({ cardId, userAnswer }),
     }),

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Check, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+import { Check, RotateCcw, Zap } from 'lucide-react';
 
 interface DemoPrompt {
   folder: string;
@@ -21,7 +21,7 @@ const DEMO_PROMPTS: DemoPrompt[] = [
       'Hash indexes cannot store strings',
     ],
     correctIdx: 0,
-    takeaway: 'Exact hit: stability jumped from 2.1d to 8.4d.',
+    takeaway: 'Recalled: stability jumped from 2.1d to 8.4d.',
   },
   {
     folder: 'AI Engineering · RAG',
@@ -32,7 +32,7 @@ const DEMO_PROMPTS: DemoPrompt[] = [
       'Exact IDs, error codes, acronyms & rare terms',
     ],
     correctIdx: 1,
-    takeaway: 'Locked in: stability jumped from 3.4d to 14.2d.',
+    takeaway: 'Recalled: stability jumped from 3.4d to 14.2d.',
   },
   {
     folder: 'Trading · Market Structure',
@@ -43,7 +43,7 @@ const DEMO_PROMPTS: DemoPrompt[] = [
       'A single red wick inside the FVG',
     ],
     correctIdx: 0,
-    takeaway: 'Locked in: stability jumped from 4.0d to 16.5d.',
+    takeaway: 'Recalled: stability jumped from 4.0d to 16.5d.',
   },
 ];
 
@@ -79,33 +79,17 @@ export function DecayCurveInteractive() {
         className="folder-tab-ear transition-colors duration-200"
         style={{
           backgroundColor: recalled ? 'var(--lime)' : 'var(--vermilion)',
-          color: recalled ? 'var(--lime-ink)' : 'var(--paper-pure)',
+          color: recalled ? 'var(--lime-ink)' : 'var(--on-accent)',
         }}
       >
         <Zap size={14} strokeWidth={2.5} />
-        <span>{recalled ? 'Memory Locked · 99%' : 'Decaying · 58% Retention'}</span>
+        <span>{recalled ? 'Recalled, 99%' : 'Fading, 58%'}</span>
       </div>
 
       <div className="folder-tab-body p-5 sm:p-7 relative overflow-hidden">
-        {/* Celebratory Lock-In Corner Stamp */}
-        <AnimatePresence>
-          {recalled && (
-            <motion.div
-              initial={reduce ? false : { opacity: 0, scale: 1.5, rotate: -14 }}
-              animate={{ opacity: 1, scale: 1, rotate: -6 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 18 }}
-              className="hidden sm:inline-flex items-center gap-1.5 absolute top-5 right-5 z-20 px-3 py-1 rounded-xl border-2 border-[var(--border-ink)] bg-[var(--lime)] text-[var(--ink)] font-display text-xs shadow-[var(--shadow-hard)]"
-            >
-              <Sparkles size={13} />
-              LOCKED IN
-            </motion.div>
-          )}
-        </AnimatePresence>
-
         <div className="flex items-center justify-between gap-3 mb-3">
           <div className="flex items-center gap-2">
-            <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-md bg-[var(--ink)] text-[var(--lime)]">
+            <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-md chip-on">
               {current.domain}
             </span>
             <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-md bg-[var(--sand)] text-[var(--ink)]">
@@ -130,13 +114,13 @@ export function DecayCurveInteractive() {
               className="font-bold"
               style={{ color: recalled ? 'var(--emerald)' : 'var(--vermilion)' }}
             >
-              {recalled ? 'FSRS Spike → Next due in 12d' : 'Forgetting threshold (75%)'}
+              {recalled ? 'Next review in 12 days' : 'Forgetting threshold (75%)'}
             </span>
           </div>
 
           <svg
             viewBox="0 0 400 184"
-            className="w-full h-36 sm:h-44 overflow-visible"
+            className="w-full h-40 sm:h-72 overflow-visible"
             role="img"
             aria-label="Interactive forgetting curve showing memory decay and spaced-repetition recall spike"
           >
@@ -152,13 +136,14 @@ export function DecayCurveInteractive() {
               strokeWidth="1.5"
             />
             <text
-              x="16"
+              x="384"
+              textAnchor="end"
               y="90"
               fill="var(--vermilion)"
               fontSize="10"
               fontFamily="var(--font-mono)"
             >
-              Auto-quiz trigger · 75%
+              Recovery quiz at 75%
             </text>
 
             {/* Ghost baseline curve */}
@@ -241,7 +226,7 @@ export function DecayCurveInteractive() {
                 key={opt}
                 type="button"
                 onClick={() => handlePick(idx)}
-                className="text-left px-4 py-3 rounded-xl border-2 border-[var(--border-ink)] bg-[var(--paper)] hover:bg-[var(--lime)] text-sm font-medium text-[var(--ink)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.99]"
+                className="text-left px-4 py-3 rounded-xl border border-[var(--border-ink)] bg-[var(--paper)] hover:bg-[var(--sand-deep)] text-sm font-medium text-[var(--ink)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.99]"
               >
                 <span className="font-mono text-xs font-bold mr-2 opacity-65">{idx + 1}.</span>
                 {opt}
@@ -249,7 +234,7 @@ export function DecayCurveInteractive() {
             ))}
             {wrongAttempt && (
               <p className="text-xs font-semibold text-[var(--vermilion)] mt-1">
-                Not quite. Try the other mechanism to snap the curve back up!
+                Not quite. Try the other answer and watch the curve.
               </p>
             )}
           </div>
@@ -258,7 +243,7 @@ export function DecayCurveInteractive() {
             initial={reduce ? false : { opacity: 0, y: 6, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ type: 'spring', stiffness: 400, damping: 24 }}
-            className="flex items-center justify-between gap-3 rounded-xl border-2 border-[var(--border-ink)] bg-[var(--lime)] px-4 py-3 text-sm font-semibold text-[var(--lime-ink)]"
+            className="flex items-center justify-between gap-3 rounded-xl bg-[var(--lime)] px-4 py-3 text-sm font-semibold text-[var(--lime-ink)]"
           >
             <span className="inline-flex items-center gap-2">
               <Check size={16} strokeWidth={3} />

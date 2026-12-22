@@ -2,7 +2,7 @@
 /**
  * LOCKIN Private Obsidian Cortex Importer
  *
- * Strictly READ-ONLY on local disk. Resolves [[wikilinks]], skips sync-conflict duplicates
+ * Strictly READ-ONLY on local disk. Keeps every [[wikilink]] as a connection between notes, skips sync-conflict duplicates
  * and private system dirs, computes SHA-256 hashes for idempotent delta-only sync, and
  * uploads notes strictly into the authenticated token owner's LOCKIN account.
  *
@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 function parseArgs(argv) {
-  const out = { extra: [], dryRun: false, maxFiles: 180 };
+  const out = { extra: [], dryRun: false, maxFiles: 5000 };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') out.dryRun = true;
@@ -23,7 +23,7 @@ function parseArgs(argv) {
     else if (a === '--token') out.token = argv[++i];
     else if (a === '--vault') out.vault = argv[++i];
     else if (a === '--extra') out.extra.push(argv[++i]);
-    else if (a === '--max') out.maxFiles = Number(argv[++i]) || 180;
+    else if (a === '--max') out.maxFiles = Number(argv[++i]) || 5000;
   }
   return out;
 }
@@ -50,8 +50,10 @@ function inferFolderAndDomain(relPath, isExtraTrading) {
   const parts = relPath.split(path.sep);
   const top = parts.length > 1 ? parts[0] : 'Personal Cortex';
   const lower = relPath.toLowerCase();
+  // Whole words only, so "marketing" is not the stock market and "topics" is not computer science.
+  const says = (...words) => words.some((w) => new RegExp(`(^|[^a-z0-9])${w}($|[^a-z0-9])`).test(lower));
 
-  if (lower.includes('stock') || lower.includes('market') || lower.includes('trading')) {
+  if (says('stocks?', 'markets?', 'trading')) {
     return { folderName: 'Stocks & Trading Playbook', domain: 'trading' };
   }
   if (lower.includes('ai knowledge') || lower.includes('wiki/concepts') || lower.includes('wiki\\concepts')) {
@@ -60,14 +62,23 @@ function inferFolderAndDomain(relPath, isExtraTrading) {
   if (lower.includes('wiki/sources') || lower.includes('wiki\\sources')) {
     return { folderName: 'YouTube & Research Sources', domain: 'ai' };
   }
-  if (lower.includes('vibe coding') || lower.includes('business') || lower.includes('economy')) {
+  if (says('vibe coding', 'business(es)?', 'economy')) {
     return { folderName: 'Tech, Business & Economy', domain: 'economy' };
   }
-  if (lower.includes('cs') || lower.includes('sql') || lower.includes('java') || lower.includes('algo')) {
+  if (says('cs', 'sql', 'mysql', 'java', 'javascript', 'algo', 'algorithms?')) {
     return { folderName: 'Computer Science Core', domain: 'cs' };
   }
   const cleanedTop = top.replace(/^\d+\s*-\s*/, '').trim() || 'Personal Cortex';
+  if (cleanedTop === 'wiki') return { folderName: 'Personal Wiki', domain: 'other' };
   return { folderName: cleanedTop, domain: 'other' };
+}
+
+/** Files that repeat a topic and title cannot be told apart later, so only the others may be updated in place. */
+function markUnique(items) {
+  const key = (i) => `${i.folderName}\n${i.title}`;
+  const seen = new Map();
+  for (const i of items) seen.set(key(i), (seen.get(key(i)) || 0) + 1);
+  for (const i of items) i.unique = seen.get(key(i)) === 1;
 }
 
 function resolveWikilinks(md) {
@@ -78,12 +89,33 @@ function resolveWikilinks(md) {
   });
 }
 
+/** The pages a note links to, by name. Maps called "_summary" are named after their folder. */
+function linksIn(md) {
+  const names = new Set();
+  for (const m of md.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) {
+    const name = pageName(m[1].trim());
+    if (name) names.add(name.slice(0, 200));
+  }
+  return [...names].slice(0, 200);
+}
+
+function pageName(target) {
+  const parts = target.replace(/\.md$/i, '').split(/[\\/]/).filter(Boolean);
+  const last = parts.pop() ?? '';
+  return last === '_summary' && parts.length > 0 ? `${parts.pop()}, overview` : last;
+}
+
+const skipped = new Set();
+
 function walkMarkdown(rootDir, baseDir = rootDir, acc = []) {
   if (!fs.existsSync(rootDir)) return acc;
   for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
     if (entry.name.startsWith('.')) continue;
     if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name)) continue;
+      if (SKIP_DIRS.has(entry.name)) {
+        skipped.add(entry.name);
+        continue;
+      }
       // Skip auto-generated commit rollups inside wiki/sources/commits
       if (entry.name === 'commits') continue;
       walkMarkdown(path.join(rootDir, entry.name), baseDir, acc);
@@ -122,12 +154,14 @@ async function main() {
     const raw = fs.readFileSync(file.full, 'utf8').trim();
     if (raw.length < 40) continue;
     const cleaned = resolveWikilinks(raw).slice(0, 60_000);
-    const title = path.basename(file.rel, '.md').slice(0, 140);
+    const title = pageName(file.rel).slice(0, 140);
     const { folderName, domain } = inferFolderAndDomain(file.rel, file.isExtraTrading);
     const contentHash = crypto.createHash('sha256').update(`${title}\n${cleaned}`).digest('hex');
     const authorType = file.rel.startsWith(`wiki${path.sep}`) ? 'ai_verified' : 'user';
-    items.push({ folderName, domain, title, contentMd: cleaned, authorType, contentHash });
+    items.push({ folderName, domain, title, contentMd: cleaned, authorType, contentHash, links: linksIn(raw) });
   }
+
+  markUnique(items);
 
   const folderCounts = {};
   for (const item of items) {
@@ -138,6 +172,11 @@ async function main() {
   for (const [k, v] of Object.entries(folderCounts)) {
     console.log(`  - ${k}: ${v} notes`);
   }
+
+  if (skipped.size > 0) {
+    console.log(`Left out on purpose (SKIP_DIRS in this file): ${[...skipped].join(', ')}`);
+  }
+  console.log(`Links between notes: ${items.reduce((n, i) => n + i.links.length, 0)}`);
 
   if (args.dryRun) {
     console.log('\nDry run complete (no network writes made).');
@@ -153,8 +192,10 @@ async function main() {
   let totalImported = 0;
   let totalSkipped = 0;
 
-  for (let i = 0; i < items.length; i += 25) {
-    const batch = items.slice(i, i + 25);
+  // Small batches: a free Cloudflare worker may run only 50 database queries per request.
+  const BATCH = 5;
+  for (let i = 0; i < items.length; i += BATCH) {
+    const batch = items.slice(i, i + BATCH);
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -165,14 +206,14 @@ async function main() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      console.error(`Batch ${i / 25 + 1} failed (${res.status}):`, data.error || data);
+      console.error(`Batch ${i / BATCH + 1} failed (${res.status}):`, data.error || data);
       process.exit(1);
     }
     totalImported += data.importedNotes || 0;
     totalSkipped += data.skippedNotes || 0;
   }
 
-  console.log(`\nSync complete -> imported ${totalImported} new notes, skipped ${totalSkipped} unchanged notes.`);
+  console.log(`\nSync complete -> imported ${totalImported} new or changed notes, skipped ${totalSkipped} unchanged notes.`);
 }
 
 main().catch((err) => {

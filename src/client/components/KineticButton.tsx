@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
-import { ScallopBurst } from './LockinMascot';
 
 interface KineticButtonProps {
   to?: string;
@@ -13,10 +12,7 @@ interface KineticButtonProps {
   disabled?: boolean;
 }
 
-/**
- * Signature Krackerz-inspired double-framed acid-lime CTA with rotating
- * scalloped vermilion arrow starburst.
- */
+/** The one primary action on a screen. On hover an impulse runs along its axon to the arrow. */
 export function KineticButton({
   to,
   href,
@@ -27,49 +23,19 @@ export function KineticButton({
   type = 'button',
   disabled = false,
 }: KineticButtonProps) {
-  const sizeClass =
-    size === 'sm'
-      ? 'text-[11px] sm:text-xs py-1.5 pl-3.5 sm:pl-4 pr-1.5 sm:pr-2 gap-2 sm:gap-2.5 whitespace-nowrap'
-      : size === 'lg'
-        ? 'text-sm sm:text-base py-2.5 pl-6 pr-3 gap-3.5 whitespace-nowrap'
-        : 'text-xs sm:text-sm py-2 pl-5 pr-2.5 gap-3 whitespace-nowrap';
-
-  const burstSize = size === 'sm' ? 24 : size === 'lg' ? 32 : 28;
-
+  const cls = `btn-kinetic btn-kinetic-${size} ${className}`;
   const content = (
     <>
       <span>{children}</span>
-      <span className="kinetic-burst">
-        <ScallopBurst size={burstSize} fill="var(--vermilion)">
-          <ArrowRight size={Math.round(burstSize * 0.52)} strokeWidth={3} color="var(--paper-pure)" />
-        </ScallopBurst>
+      <span className="axon" aria-hidden="true">
+        <ArrowRight size={size === 'lg' ? 20 : 17} strokeWidth={2.2} />
       </span>
     </>
   );
-
-  if (to) {
-    return (
-      <Link to={to} className={`btn-kinetic ${sizeClass} ${className}`}>
-        {content}
-      </Link>
-    );
-  }
-
-  if (href) {
-    return (
-      <a href={href} className={`btn-kinetic ${sizeClass} ${className}`}>
-        {content}
-      </a>
-    );
-  }
-
+  if (to) return <Link to={to} className={cls}>{content}</Link>;
+  if (href) return <a href={href} className={cls}>{content}</a>;
   return (
-    <button
-      type={type}
-      onClick={onClick}
-      disabled={disabled}
-      className={`btn-kinetic ${sizeClass} ${className}`}
-    >
+    <button type={type} onClick={onClick} disabled={disabled} className={cls}>
       {content}
     </button>
   );

@@ -1,5 +1,6 @@
 @import './tokens.css';
 @import 'tailwindcss';
+@import './realm.css';
 
 *,
 *::before,
@@ -26,7 +27,7 @@ h2,
 h3,
 .font-display {
   font-family: var(--font-display);
-  letter-spacing: -0.025em;
+  letter-spacing: -0.022em;
   overflow-wrap: break-word;
   text-wrap: balance;
   min-width: 0;
@@ -44,7 +45,7 @@ h3,
 
 /* Hallmark Floor #6: Instant :focus-visible on every interactive control */
 :where(a, button, input, textarea, select, [tabindex]):focus-visible {
-  outline: 2.5px solid var(--vermilion);
+  outline: 2px solid var(--lime);
   outline-offset: 2px;
   transition: none;
 }
@@ -151,130 +152,67 @@ h3,
   z-index: 1;
 }
 
-/* Krackerz-Inspired Signature Double-Framed CTA Button */
+/* Primary action. An impulse travels to the arrow on hover. */
 .btn-kinetic {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  padding: 8px 12px 8px 20px;
-  border-radius: 14px;
-  border: 2px solid var(--border-ink);
+  gap: 14px;
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: var(--radius-pill);
   background-color: var(--lime);
   color: var(--lime-ink);
-  font-family: var(--font-display);
-  font-size: 14px;
-  letter-spacing: 0.01em;
-  text-transform: uppercase;
+  font-weight: 650;
+  font-size: 16px;
+  white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 0 0 3px var(--paper-pure), var(--shadow-hard);
-  transition: transform var(--dur-press) var(--ease-out),
-    box-shadow var(--dur-press) var(--ease-out);
+  transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-ui) var(--ease-out);
 }
-
-.btn-kinetic:active {
-  transform: translate(2px, 2px) scale(0.98);
-  box-shadow: 0 0 0 3px var(--paper-pure), 1px 1px 0px var(--border-ink);
-}
-
-.btn-kinetic .kinetic-burst {
+.btn-kinetic-sm { min-height: 44px; padding: 0 18px; font-size: 15px; gap: 10px; }
+.btn-kinetic-lg { min-height: 58px; padding: 0 28px; font-size: 18px; }
+.btn-kinetic .axon {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  transition: transform 240ms var(--ease-out);
+  justify-content: flex-end;
+  width: 30px;
+  transition: width 360ms var(--ease-out);
 }
+.btn-kinetic .axon::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 5px;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.btn-kinetic:active { transform: scale(0.97); }
 
-/* Tactile Pressable Buttons */
-.btn-lime {
+.btn-lime, .btn-ink, .btn-ghost, .btn-vermilion {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 12px 20px;
-  border-radius: var(--radius-md);
-  border: 1.5px solid var(--border-ink);
-  background-color: var(--lime);
-  color: var(--lime-ink);
-  font-weight: 700;
-  font-size: 14px;
-  cursor: pointer;
-  box-shadow: var(--shadow-hard);
-  transition: transform var(--dur-press) var(--ease-out),
-    box-shadow var(--dur-press) var(--ease-out),
-    background-color var(--dur-press) ease;
-}
-
-.btn-lime:active {
-  transform: translate(2px, 2px) scale(0.98);
-  box-shadow: 1px 1px 0px var(--border-ink);
-}
-
-.btn-ink {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 12px 20px;
-  border-radius: var(--radius-md);
-  border: 1.5px solid var(--border-ink);
-  background-color: var(--ink);
-  color: var(--paper);
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
   font-weight: 600;
-  font-size: 14px;
+  font-size: 15px;
   cursor: pointer;
-  transition: transform var(--dur-press) var(--ease-out), opacity var(--dur-press) ease;
+  transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-ui) var(--ease-out),
+    border-color var(--dur-ui) var(--ease-out);
 }
-
-.btn-ink:active {
-  transform: scale(0.97);
-}
-
-.btn-ghost {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border-radius: var(--radius-md);
-  border: 1.5px solid var(--border-soft);
-  background-color: var(--paper-elevated);
-  color: var(--ink);
-  font-weight: 500;
-  font-size: 14px;
-  cursor: pointer;
-  transition: transform var(--dur-press) var(--ease-out),
-    border-color var(--dur-press) ease,
-    background-color var(--dur-press) ease;
-}
-
-.btn-ghost:active {
-  transform: scale(0.98);
-}
-
-.btn-vermilion {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 12px 20px;
-  border-radius: var(--radius-md);
-  border: 1.5px solid var(--border-ink);
-  background-color: var(--vermilion);
-  color: var(--on-accent);
-  font-weight: 700;
-  font-size: 14px;
-  cursor: pointer;
-  box-shadow: var(--shadow-hard);
-  transition: transform var(--dur-press) var(--ease-out),
-    box-shadow var(--dur-press) var(--ease-out);
-}
-
-.btn-vermilion:active {
-  transform: translate(2px, 2px) scale(0.98);
-  box-shadow: 1px 1px 0px var(--border-ink);
-}
+.btn-lime { background-color: var(--lime); color: var(--lime-ink); }
+.btn-ink { background-color: var(--ink); color: var(--lime-ink); }
+.btn-vermilion { background-color: var(--vermilion); color: var(--on-accent); }
+.btn-ghost { background-color: rgba(49, 21, 31, 0.85); border-color: var(--border-ink); color: var(--ink); }
+.btn-lime:active, .btn-ink:active, .btn-ghost:active, .btn-vermilion:active { transform: scale(0.97); }
 
 /* Tilted Die-Cut Sticker Blocks (White Sticker Outline + Physical Drop Shadow) */
 .sticker-lime {
@@ -316,23 +254,21 @@ h3,
 
 /* Pointer-gated hover motion (Emil /animate Rule #7) */
 @media (hover: hover) and (pointer: fine) {
-  .btn-kinetic:hover {
-    transform: translate(-2px, -2px);
-    box-shadow: 0 0 0 3px var(--paper-pure), 5px 5px 0px var(--border-ink);
+  .btn-kinetic:hover .axon {
+    width: 46px;
   }
-  .btn-kinetic:hover .kinetic-burst {
-    transform: rotate(22deg) scale(1.14);
-  }
+  .btn-kinetic:hover,
   .btn-lime:hover {
-    transform: translate(-1px, -1px);
-    box-shadow: 4px 4px 0px var(--border-ink);
+    background-color: #ffd394;
+  }
+  .btn-ink:hover {
+    background-color: #ffffff;
   }
   .btn-vermilion:hover {
-    transform: translate(-1px, -1px);
-    box-shadow: 4px 4px 0px var(--border-ink);
+    background-color: var(--vermilion-bright);
   }
   .btn-ghost:hover {
-    border-color: var(--border-ink);
+    border-color: var(--ink-subtle);
     background-color: var(--sand);
   }
   .sticker-lime:hover {
@@ -343,8 +279,8 @@ h3,
       box-shadow var(--dur-ui) var(--ease-out);
   }
   .card-hover-lift:hover {
-    transform: translateY(-4px);
-    box-shadow: var(--shadow-hard-lg);
+    transform: translateY(-2px);
+    background-color: var(--paper-pure);
   }
 }
 
