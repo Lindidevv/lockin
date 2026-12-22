@@ -117,7 +117,7 @@ export function SettingsPage() {
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <KeyRound size={18} />
-            <h2 className="font-display text-lg">Bring Your Own Gemini API Key (Optional)</h2>
+            <h2 className="font-display text-lg">Your own Gemini key</h2>
           </div>
           {user?.hasByokKey && (
             <span className="inline-flex items-center gap-1 font-mono text-xs font-bold px-2.5 py-1 rounded bg-[var(--lime)] text-[var(--lime-ink)]">
@@ -127,9 +127,34 @@ export function SettingsPage() {
           )}
         </div>
         <p className="text-xs text-[var(--ink-muted)]">
-          Unlock unlimited video watching and quiz synthesis using your own Google AI Studio key.
-          Encrypted at rest with AES-256-GCM; never logged or returned to the browser.
+          Lessons, videos and questions then run on your own Google allowance, without LockIn's daily limits.
+          The key is encrypted and never shown again.
         </p>
+        <details className="text-sm">
+          <summary>Pay for it with a Google AI Pro or Ultra subscription</summary>
+          <p className="mt-2 text-[var(--ink-muted)]">
+            Google does not let other apps use your Gemini sign-in, and can suspend accounts that try. What it does
+            offer subscribers is monthly credit that a key can spend.
+          </p>
+          <ol className="mt-2 pl-5 list-decimal space-y-1 text-[var(--ink-muted)]">
+            <li>
+              Open{' '}
+              <a className="text-link" href="https://aistudio.google.com" target="_blank" rel="noreferrer">
+                Google AI Studio
+              </a>{' '}
+              with the account that has the subscription.
+            </li>
+            <li>
+              Claim the credit as described in{' '}
+              <a className="text-link" href="https://ai.google.dev/gemini-api/docs/google-ai-plans" target="_blank" rel="noreferrer">
+                Google's guide
+              </a>
+              . It may ask you to turn on billing.
+            </li>
+            <li>Set a spending limit there, so it can never cost more than you want.</li>
+            <li>Create an API key in that same project and paste it below.</li>
+          </ol>
+        </details>
 
         <form onSubmit={saveByok} className="flex flex-col sm:flex-row gap-2.5">
           <input
@@ -167,20 +192,21 @@ export function SettingsPage() {
           <h2 className="font-display text-lg">Private Obsidian Cortex Sync</h2>
         </div>
         <p className="text-xs text-[var(--ink-muted)]">
-          Generate a hashed, user-scoped import token to sync your local Markdown or Obsidian vault
-          privately into <strong>your account only</strong>.
+          A token lets the tools on your PC bring your vault in, and copy what you learn here back out to it.
+          It can read everything you made here, so keep it private. Tokens made before the copy back existed
+          can only bring notes in.
         </p>
 
         <form onSubmit={generateToken} className="flex flex-col sm:flex-row gap-2.5">
           <input
             type="text"
-            aria-label="Import token name"
+            aria-label="Token name"
             value={tokenLabel}
             onChange={(e) => setTokenLabel(e.target.value)}
             className="flex-1 rounded-xl border border-[var(--border-ink)] bg-[var(--paper)] px-3.5 py-2 text-sm"
           />
           <button type="submit" className="btn-lime text-xs py-2.5 px-4">
-            Generate Import Token
+            Make a token
           </button>
         </form>
 
@@ -191,9 +217,13 @@ export function SettingsPage() {
             </div>
             <div className="break-all select-all">{freshToken}</div>
             <div className="pt-2 border-t border-white/15 text-white/80">
-              Run on your PC:
+              Bring your vault in, from your PC:
               <pre className="mt-1 whitespace-pre-wrap text-xs text-[var(--lime)]">
                 {`node tools/import-obsidian.mjs --url "${origin}" --token "${freshToken}" --vault "/path/to/your-vault"`}
+              </pre>
+              <p className="mt-2">Send what you learn back to it: put these in .env.vault, then run the last line.</p>
+              <pre className="mt-1 whitespace-pre-wrap text-xs text-[var(--lime)]">
+                {`LOCKIN_URL=${origin}\nLOCKIN_TOKEN=${freshToken}\nLOCKIN_VAULT=/path/to/your-vault\n\nnode tools/sync-to-vault.mjs`}
               </pre>
             </div>
             <button
@@ -228,7 +258,7 @@ export function SettingsPage() {
                     await api.deleteImportToken(t.id);
                     setTokens((prev) => prev.filter((x) => x.id !== t.id));
                   }}
-                  aria-label="Revoke import token"
+                  aria-label="Revoke token"
                   className="p-1 text-[var(--ink-subtle)] hover:text-[var(--vermilion)] cursor-pointer"
                 >
                   <Trash2 size={14} />

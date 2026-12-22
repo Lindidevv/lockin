@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion, useReducedMotion } from 'motion/react';
 import { ArrowLeft, ExternalLink, Sparkles, Zap } from 'lucide-react';
@@ -31,6 +31,7 @@ export function DrillArenaPage() {
   const mix = params.get('mode') === 'mix';
 
   // A forgotten card comes back at the end of the session, as practice that is not scheduled twice.
+  const [sorted, setSorted] = useState<string | null>(null);
   const [queue, setQueue] = useState<(CardDTO & { again?: boolean })[]>([]);
   const [sure, setSure] = useState<Confidence | null>(null);
   const [certain, setCertain] = useState({ said: 0, right: 0 });
@@ -68,6 +69,7 @@ export function DrillArenaPage() {
       setQueue(res.cards);
       setIdx(0);
       setSure(null);
+      setSorted(null);
       setLesson(null);
       setCertain({ said: 0, right: 0 });
       setReviewedCount(0);
@@ -85,6 +87,16 @@ export function DrillArenaPage() {
   }, [loadQueue]);
 
   const current = queue[idx];
+  // Mixed practice works because you must first work out what kind of question it is.
+  const choices = useMemo(() => {
+    const own = current?.folderName;
+    if (!mix || !own) return [];
+    const others = [...new Set(queue.map((c) => c.folderName).filter((n): n is string => Boolean(n) && n !== own))];
+    const at = others.length ? idx % others.length : 0;
+    const near = [...others.slice(at), ...others.slice(0, at)].slice(0, 3);
+    return near.length ? [own, ...near].sort((a, b) => a.localeCompare(b)) : [];
+  }, [mix, current?.folderName, queue, idx]);
+  const hideTopic = choices.length > 0 && !sorted && !revealed;
   const isDone = !loading && queue.length > 0 && idx >= queue.length;
 
   const handleGrade = useCallback(async () => {
@@ -134,6 +146,7 @@ export function DrillArenaPage() {
                 : null,
         );
         setSure(null);
+        setSorted(null);
         setIdx((i) => i + 1);
         setRevealed(false);
         setUserAnswer('');
@@ -295,7 +308,7 @@ export function DrillArenaPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-md bg-[var(--sand)] text-[var(--ink)]">
-              {current.folderName ?? 'Topic'}
+              {hideTopic ? 'Topic hidden' : (current.folderName ?? 'Topic')}
             </span>
             <span className="text-xs font-semibold px-2 py-0.5 rounded chip-on">
               {current.cardType}
@@ -337,6 +350,25 @@ export function DrillArenaPage() {
         <div className="text-lg sm:text-xl font-semibold text-[var(--ink)] mb-6">
           <MarkdownView content={current.frontMd} className="text-base sm:text-lg" />
         </div>
+
+        {choices.length > 0 && !revealed && (
+          <div className="drill-sort" role="group" aria-label="Which topic is this from?">
+            {!sorted ? (
+              <>
+                <span>Which topic is this from?</span>
+                {choices.map((c) => (
+                  <button key={c} type="button" onClick={() => setSorted(c)}>
+                    {c}
+                  </button>
+                ))}
+              </>
+            ) : (
+              <span role="status">
+                {sorted === current.folderName ? `Yes, ${sorted}. Now answer it.` : `It is ${current.folderName}, not ${sorted}. Look for what gives it away, then answer.`}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Active Recall Input BEFORE Reveal */}
         {!revealed && (

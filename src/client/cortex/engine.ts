@@ -383,6 +383,8 @@ export class CortexEngine {
     return new Vector3().fromArray(this.noteAt, i * 3);
   }
 
+  private only: Set<string> | null = null;
+
   /** Brings one note to the front and lights what it is connected to. */
   selectNote(id: string | null) {
     if (id === this.noteId) return;
@@ -411,6 +413,13 @@ export class CortexEngine {
     this.wake(300);
   }
 
+  /** Shows only these notes and what joins them. Null shows everything again. */
+  showOnly(ids: Set<string> | null) {
+    this.only = ids;
+    this.lightNotes();
+    this.wake(600);
+  }
+
   private lightNotes() {
     if (this.chosenLinks) {
       this.brain.remove(this.chosenLinks);
@@ -421,10 +430,15 @@ export class CortexEngine {
     const id = this.hoverId && this.noteIndex.has(this.hoverId) ? this.hoverId : this.noteId;
     const on = id && this.noteIndex.has(id) ? new Set([id, ...(this.neighbours.get(id) ?? [])]) : null;
     const state = this.notes.geometry.getAttribute('aState') as InstancedBufferAttribute;
-    this.graph.nodes.forEach((n, i) => state.setX(i, !on ? 1 : n.id === id ? 2 : on.has(n.id) ? 1.35 : 0));
+    this.graph.nodes.forEach((n, i) => state.setX(i, !on ? (!this.only || this.only.has(n.id) ? 1 : 0) : n.id === id ? 2 : on.has(n.id) ? 1.35 : 0));
     state.needsUpdate = true;
     const along = this.links.geometry.getAttribute('aLink') as BufferAttribute;
-    for (let v = 0; v < along.count; v++) along.setZ(v, on ? 0.12 : 1);
+    // Two points for each link that could be drawn, in the order setGraph wrote them.
+    const drawn = this.graph.edges.filter(([a, b]) => this.noteIndex.has(a) && this.noteIndex.has(b));
+    for (let v = 0; v < along.count; v++) {
+      const hidden = this.only && !drawn[v >> 1].every((n) => this.only!.has(n));
+      along.setZ(v, hidden ? 0 : on ? 0.12 : 1);
+    }
     along.needsUpdate = true;
     if (!on || !id) return;
 
@@ -460,6 +474,7 @@ export class CortexEngine {
     let best: string | null = null;
     let score = 20;
     for (let i = 0; i < this.graph.nodes.length; i++) {
+      if (this.only && !this.only.has(this.graph.nodes[i].id)) continue;
       p.fromArray(this.noteAt, i * 3).applyMatrix4(this.brain.matrixWorld);
       const depth = p.distanceTo(this.camera.position);
       p.project(this.camera);

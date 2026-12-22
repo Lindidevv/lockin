@@ -4,7 +4,12 @@ import { randomId } from './crypto';
 
 export const GEMINI_MODEL = 'gemini-3.8-flash';
 /** Tried in order. Google counts free requests per model, so a used-up one does not stop the next. */
-const GEMINI_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-3.5-flash-lite'];
+const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+/** A model that has not answered by now is treated as busy. Only used where a slow answer is not expected. */
+const PATIENCE_MS = 45_000;
+/** No new model is tried after this long, so nobody waits for all of them one by one. */
+const GIVE_UP_MS = 100_000;
+const BUSY = 'Google’s models are busy right now. Try again in a minute.';
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
 
 export function extractYouTubeVideoId(url: string): string | null {
@@ -35,41 +40,69 @@ export function sanitizeMarkdown(input: string): string {
     .trim();
 }
 
+/** "1:24" as seconds. Asked for plain seconds, Gemini writes 124 for 1:24, so it is asked for clock times instead. */
+function clockSeconds(text: unknown): number | null {
+  const clock = typeof text === 'string' ? text.trim().match(/^(?:(\d+):)?(\d{1,3}):([0-5]\d)(?:\.\d+)?$/) : null;
+  return clock ? Number(clock[1] ?? 0) * 3600 + Number(clock[2]) * 60 + Number(clock[3]) : null;
+}
+/** Moves a clock time into the field that holds seconds. */
+const timed = (field: string) => (raw: unknown) => {
+  if (!raw || typeof raw !== 'object' || !('timestamp' in raw)) return raw;
+  return { ...raw, [field]: clockSeconds(raw.timestamp) ?? undefined };
+};
+/** A moment whose time cannot be read points nowhere, so it is left out. */
+const readable = (raw: unknown) => (Array.isArray(raw) ? raw.filter((m) => !m?.timestamp || clockSeconds(m.timestamp) !== null) : raw);
+
+/** Text cut to fit. One long label is no reason to throw a whole video away. */
+const upTo = (max: number, min = 0) => z.string().min(min).transform((text) => text.slice(0, max));
+
 export const VideoAnalysisSchema = z.object({
-  title: z.string().min(1).max(200),
-  channelName: z.string().max(120).default(''),
+  title: upTo(200, 1),
+  channelName: upTo(120).default(''),
   summaryMd: z.string().min(1),
   aiReferenceMd: z.string().min(1),
-  keyMoments: z
-    .array(
-      z.object({
-        timestampSec: z.number().int().min(0).default(0),
-        label: z.string().min(1).max(120),
-        concept: z.string().min(1).max(400),
-        visualDetail: z.string().max(300).default(''),
-      }),
-    )
-    .default([]),
+  keyMoments: z.preprocess(
+    readable,
+    z
+      .array(
+        z.preprocess(
+          timed('timestampSec'),
+          z.object({
+            timestampSec: z.number().int().min(0).default(0),
+            label: upTo(120, 1),
+            concept: upTo(400, 1),
+            visualDetail: upTo(300).default(''),
+          }),
+        ),
+      )
+      .default([]),
+  ),
   formulasOrCode: z
     .array(
-      z.object({
-        title: z.string().min(1).max(120),
-        kind: z.enum(['code', 'formula', 'pattern', 'diagram']).default('code'),
-        language: z.string().max(32).optional(),
-        content: z.string().min(1),
-        timestampSec: z.number().int().min(0).optional(),
-      }),
+      z.preprocess(
+        timed('timestampSec'),
+        z.object({
+          title: upTo(120, 1),
+          kind: z.enum(['code', 'formula', 'pattern', 'diagram']).default('code').catch('diagram'),
+          language: upTo(32).optional(),
+          content: z.string().min(1),
+          timestampSec: z.number().int().min(0).optional(),
+        }),
+      ),
     )
     .default([]),
   suggestedCards: z
     .array(
-      z.object({
-        cardType: z.enum(['recall', 'interview', 'scenario']).default('recall'),
-        frontMd: z.string().min(3),
-        backMd: z.string().min(3),
-        rubric: z.array(z.string()).default([]),
-        sourceTimestampSec: z.number().int().min(0).nullable().optional(),
-      }),
+      z.preprocess(
+        timed('sourceTimestampSec'),
+        z.object({
+          cardType: z.enum(['recall', 'interview', 'scenario']).catch('recall'),
+          frontMd: z.string().min(3),
+          backMd: z.string().min(3),
+          rubric: z.array(z.string()).default([]),
+          sourceTimestampSec: z.number().int().min(0).nullable().optional(),
+        }),
+      ),
     )
     .default([]),
 });
@@ -115,11 +148,17 @@ export const GradeOutputSchema = z.object({
   recommendedRating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
   feedback: z.string().min(1),
   missedPoints: z.array(z.string()).default([]),
+  nextQuestion: z
+    .string()
+    .nullish()
+    .transform((q) => q || undefined)
+    .catch(undefined),
 });
 
-function extractJsonText(raw: string): string {
+export function extractJsonText(raw: string): string {
   const trimmed = raw.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  // A fence inside bare JSON belongs to its text.
+  const fenced = trimmed.startsWith('{') ? null : trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced) return fenced[1].trim();
   const firstBrace = trimmed.indexOf('{');
   const lastBrace = trimmed.lastIndexOf('}');
@@ -139,7 +178,7 @@ export async function callGeminiJson(
   apiKey: string,
   systemInstruction: string,
   parts: Array<Record<string, unknown>>,
-  opts?: { mediaResolution?: 'MEDIA_RESOLUTION_LOW' | 'MEDIA_RESOLUTION_MEDIUM'; temperature?: number },
+  opts?: { mediaResolution?: 'MEDIA_RESOLUTION_LOW' | 'MEDIA_RESOLUTION_MEDIUM'; temperature?: number; schema?: object; slow?: boolean },
 ): Promise<unknown> {
   const generationConfig: Record<string, unknown> = {
     responseMimeType: 'application/json',
@@ -149,45 +188,53 @@ export async function callGeminiJson(
     generationConfig.mediaResolution = opts.mediaResolution;
   }
 
-  const body = JSON.stringify({
-    systemInstruction: {
-      parts: [{ text: systemInstruction }],
-    },
-    contents: [{ role: 'user', parts }],
-    generationConfig,
-  });
+  const request = (config: object) =>
+    JSON.stringify({ systemInstruction: { parts: [{ text: systemInstruction }] }, contents: [{ role: 'user', parts }], generationConfig: config });
+  const strict = opts?.schema ? request({ ...generationConfig, responseJsonSchema: opts.schema }) : null;
+  const loose = request(generationConfig);
 
-  const modelsToTry = [GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS];
+  const send = async (model: string, body: string) => {
+    try {
+      return await fetch(`${GEMINI_BASE}/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body,
+        ...(opts?.schema && !opts.slow ? { signal: AbortSignal.timeout(PATIENCE_MS) } : {}),
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'TimeoutError') return new Response('{}', { status: 503 });
+      throw err;
+    }
+  };
+
+  let models = [GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS];
   let lastStatus = 500;
   let limited = false;
-
-  for (let i = 0; i < modelsToTry.length; i++) {
-    const modelName = modelsToTry[i];
-    const endpoint = `${GEMINI_BASE}/v1beta/models/${modelName}:generateContent`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body,
-    });
-
-    if (res.ok) {
-      const payload = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const text = payload.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
-      if (!text) throw new Error('Gemini returned an empty response');
-      return JSON.parse(extractJsonText(text));
+  const started = Date.now();
+  // Overload usually passes within seconds, so models that were only busy get one more try.
+  for (let round = 0; round < 2 && models.length > 0; round++) {
+    if (round > 0) await new Promise((done) => setTimeout(done, 1500));
+    const busy: string[] = [];
+    for (const model of models) {
+      if (opts?.schema && !opts.slow && Date.now() - started > GIVE_UP_MS) throw new Error(BUSY);
+      let res = await send(model, strict ?? loose);
+      if (res.status === 400 && strict) res = await send(model, loose);
+      if (res.ok) {
+        const payload = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+        const text = payload.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+        if (!text) throw new Error('Gemini returned an empty response');
+        return JSON.parse(extractJsonText(text));
+      }
+      lastStatus = res.status;
+      if (res.status === 503) busy.push(model);
+      // Not enabled for this key, or out of free requests: the next model may still answer.
+      else if (![403, 404, 429].includes(res.status)) throw new Error(`Gemini API request failed (HTTP ${lastStatus}). Check your key or try again.`);
+      limited ||= res.status === 429;
     }
-
-    lastStatus = res.status;
-    // Not enabled for this key, out of free requests, or overloaded: the next model may still answer.
-    if (![403, 404, 429, 503].includes(res.status)) break;
-    limited ||= res.status === 429;
+    models = busy;
   }
 
+  if (models.length > 0) throw new Error(BUSY);
   if (limited) {
     throw new Error('Today’s free requests on this Gemini key are used up. Try again later, or save another key in Settings.');
   }
@@ -256,6 +303,26 @@ async function deleteGeminiFile(apiKey: string, fileName: string): Promise<void>
   }).catch(() => {});
 }
 
+const text = { type: 'string' };
+const listOf = (...fields: string[]) => ({
+  type: 'array',
+  items: { type: 'object', properties: Object.fromEntries(fields.map((f) => [f, f === 'rubric' ? { type: 'array', items: text } : text])), required: fields },
+});
+/** Held to this shape, one stray comma can no longer cost a whole video. */
+const VIDEO_SHAPE = {
+  type: 'object',
+  properties: {
+    title: text,
+    channelName: text,
+    summaryMd: text,
+    aiReferenceMd: text,
+    keyMoments: listOf('timestamp', 'label', 'concept', 'visualDetail'),
+    formulasOrCode: listOf('title', 'kind', 'language', 'content', 'timestamp'),
+    suggestedCards: listOf('cardType', 'frontMd', 'backMd', 'rubric', 'timestamp'),
+  },
+  required: ['title', 'channelName', 'summaryMd', 'aiReferenceMd', 'keyMoments', 'formulasOrCode', 'suggestedCards'],
+};
+
 export async function watchVideoWithGemini(params: {
   apiKey: string;
   folderName: string;
@@ -277,10 +344,10 @@ Return ONLY valid JSON matching this exact structure:
   "summaryMd": "Sharp 4-6 bullet executive summary in Markdown",
   "aiReferenceMd": "Structured AI-verified study reference note in Markdown (Core Mental Model, Key Mechanics, Common Traps / Edge Cases, Interview & Applied Takeaways)",
   "keyMoments": [
-    { "timestampSec": 45, "label": "Short beat title", "concept": "What to remember", "visualDetail": "Diagram/code/chart shown on screen" }
+    { "timestamp": "00:45", "label": "Short beat title", "concept": "What to remember", "visualDetail": "Diagram/code/chart shown on screen" }
   ],
   "formulasOrCode": [
-    { "title": "Name", "kind": "code|formula|pattern|diagram", "language": "ts|sql|python|math", "content": "Exact snippet or formula", "timestampSec": 90 }
+    { "title": "Name", "kind": "code|formula|pattern|diagram", "language": "ts|sql|python|math", "content": "Exact snippet or formula", "timestamp": "01:30" }
   ],
   "suggestedCards": [
     {
@@ -288,11 +355,13 @@ Return ONLY valid JSON matching this exact structure:
       "frontMd": "Atomic active-recall question (never trivial yes/no)",
       "backMd": "Clear, exact answer with why it matters",
       "rubric": ["Key point 1 required for full credit", "Key point 2"],
-      "sourceTimestampSec": 45
+      "timestamp": "00:45"
     }
   ]
 }
-Produce 4-8 high-signal keyMoments and 5-8 atomic suggestedCards (mixing recall, interview, and applied scenario cards).`;
+Write every label, concept and visualDetail in plain words, with formulas as plain text like "2πr" and never LaTeX.
+Write every timestamp as MM:SS, or H:MM:SS past an hour, at the moment the thing is on screen.
+Produce 4-8 high-signal keyMoments, spread across the video, and 5-8 atomic suggestedCards (mixing recall, interview, and applied scenario cards).`;
 
   const parts: Array<Record<string, unknown>> = [];
   let uploadedNameToCleanup: string | null = null;
@@ -324,6 +393,9 @@ Produce 4-8 high-signal keyMoments and 5-8 atomic suggestedCards (mixing recall,
     const raw = await callGeminiJson(apiKeyOrThrow(params.apiKey), systemInstruction, parts, {
       mediaResolution: 'MEDIA_RESOLUTION_LOW',
       temperature: 0.2,
+      schema: VIDEO_SHAPE,
+      // A long video takes longer than any other answer.
+      slow: true,
     });
     const parsed = VideoAnalysisSchema.parse(raw);
     return {
@@ -545,7 +617,8 @@ Return ONLY valid JSON:
   "passed": true|false,
   "recommendedRating": 1|2|3|4,
   "feedback": "2-3 crisp sentences: what they nailed and the exact gap to fix",
-  "missedPoints": ["Specific missing concept"]
+  "missedPoints": ["Specific missing concept"],
+  "nextQuestion": "One short question that leads the student to their biggest gap without giving the answer away. Empty if nothing is missing."
 }
 Rating guide: 1=Again (<55), 2=Hard (55-74), 3=Good (75-91), 4=Easy (92-100).`;
 

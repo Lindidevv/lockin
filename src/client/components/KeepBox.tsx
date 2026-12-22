@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import type { Saved } from '../../shared/learn';
 import type { FolderWithHealth } from '../../shared/types';
 import { api, ApiError } from '../lib/api';
 
@@ -8,10 +9,19 @@ interface Card {
   backMd: string;
 }
 
-/** Saves a lesson or game into a topic as a note, along with the cards you tick. */
-export function KeepBox({ lessonId, cards, suggested }: { lessonId: string; cards: Card[]; suggested?: string }) {
+interface Props {
+  lessonId: string;
+  cards: Card[];
+  /** The note it was filed as when it was made. Missing for things made before that happened by itself. */
+  saved?: Saved;
+  suggested?: string;
+  onKept?: () => void;
+}
+
+/** Turns the parts worth remembering into cards, and lets the note move to another topic. */
+export function KeepBox({ lessonId, cards, saved, suggested, onKept }: Props) {
   const [topics, setTopics] = useState<FolderWithHealth[]>([]);
-  const [topic, setTopic] = useState(suggested ?? '');
+  const [topic, setTopic] = useState(saved?.folderId ?? suggested ?? '');
   const [chosen, setChosen] = useState<Set<number>>(() => new Set(cards.map((_, i) => i)));
   const [saving, setSaving] = useState(false);
   const [kept, setKept] = useState<string | null>(null);
@@ -39,6 +49,7 @@ export function KeepBox({ lessonId, cards, suggested }: { lessonId: string; card
     try {
       await api.keepLesson(lessonId, { folderId: topic, cards: cards.filter((_, i) => chosen.has(i)) });
       setKept(topic);
+      onKept?.();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'It was not saved. Try again.');
     } finally {
@@ -49,7 +60,7 @@ export function KeepBox({ lessonId, cards, suggested }: { lessonId: string; card
   if (kept) {
     return (
       <div className="keep" role="status">
-        <h2>Planted in {topics.find((t) => t.id === kept)?.name}.</h2>
+        <h2>Kept in {topics.find((t) => t.id === kept)?.name}.</h2>
         <p>
           {chosen.size > 0
             ? `${chosen.size} ${chosen.size === 1 ? 'card is' : 'cards are'} ready to recall now. The next review is set by how well you remember.`
@@ -71,8 +82,11 @@ export function KeepBox({ lessonId, cards, suggested }: { lessonId: string; card
 
   return (
     <div className="keep">
-      <h2>Keep it</h2>
-      <p>Tick the cards worth remembering. They join your recall schedule straight away.</p>
+      <h2>{saved ? 'Remember it for years' : 'Keep it'}</h2>
+      <p>
+        {saved ? `Already saved in ${saved.folderName}${saved.related.length > 0 ? `, joined to ${saved.related.slice(0, 3).join(', ')}` : ''}. ` : ''}
+        Tick the cards worth remembering. They join your recall schedule straight away.
+      </p>
       <ul className="keep-cards">
         {cards.map((c, i) => (
           <li key={i}>
@@ -116,7 +130,7 @@ export function KeepBox({ lessonId, cards, suggested }: { lessonId: string; card
             </select>
           </label>
           <button type="button" className="btn-lime" disabled={saving} onClick={() => void keep()}>
-            {saving ? 'Saving…' : 'Keep it'}
+            {saving ? 'Saving…' : chosen.size > 0 ? `Add ${chosen.size} ${chosen.size === 1 ? 'card' : 'cards'}` : 'Save the topic'}
           </button>
         </div>
       )}

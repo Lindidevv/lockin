@@ -41,13 +41,28 @@ export const GameSpecSchema = z.object({
     )
     .min(3)
     .max(8),
+  /** Where the meters begin. Three when it is not said. */
+  start: z.number().int().min(2).max(4).optional(),
+  /** What the player should walk away knowing. */
+  idea: z.string().max(400).optional(),
+  /** The same causes in a place the game never showed, to find out whether the idea travels. */
+  transfer: z
+    .object({
+      question: z.string().min(10).max(400),
+      options: z.array(z.string().min(1).max(200)).min(2).max(4),
+      answer: z.number().int().min(0).max(3),
+      why: z.string().min(5).max(400),
+    })
+    .refine((t) => t.answer < t.options.length, 'The answer must be one of the options.')
+    .optional()
+    .catch(undefined),
 });
 
 export type GameSpec = z.infer<typeof GameSpecSchema>;
 export type Direction = 1 | -1;
 
 export const METER_MAX = 5;
-const METER_START = 3;
+export const startOf = (spec: GameSpec) => spec.start ?? 3;
 const LEVER_REACH = 2;
 
 export interface Step {
@@ -134,7 +149,7 @@ function hit(spec: GameSpec, meters: Record<string, number>, round: number) {
 }
 
 export function startGame(spec: GameSpec): GameState {
-  const meters = Object.fromEntries(vitalsOf(spec).map((v) => [v, METER_START]));
+  const meters = Object.fromEntries(vitalsOf(spec).map((v) => [v, startOf(spec)]));
   return {
     round: 0,
     meters: hit(spec, meters, 0),
@@ -154,21 +169,27 @@ export function moves(spec: GameSpec, state: GameState): { lever: string; dir: D
     .filter((m) => Math.abs(state.levels[m.lever] + m.dir) <= LEVER_REACH);
 }
 
-/** The reasons along the way from a node to one vital, shortest route first. */
+/**
+ * Why pushing one node up moves a vital the way it does. When routes disagree, this is the shortest one
+ * that agrees with the net effect, and when they cancel out it is one of each.
+ */
 export function reasons(spec: GameSpec, from: string, vital: string): string[] {
-  let frontier: { at: string; chain: string[] }[] = [{ at: from, chain: [] }];
+  const net = Math.sign(push(spec, from, 1).vitals[vital] ?? 0);
+  const found = new Map<number, string[]>();
+  let frontier: { at: string; sign: number; chain: string[] }[] = [{ at: from, sign: 1, chain: [] }];
   while (frontier.length > 0) {
     const next: typeof frontier = [];
     for (const f of frontier) {
       for (const e of spec.edges.filter((x) => x.from === f.at)) {
-        const chain = [...f.chain, e.why];
-        if (e.to === vital) return chain;
-        next.push({ at: e.to, chain });
+        const step = { at: e.to, sign: f.sign * e.sign, chain: [...f.chain, e.why] };
+        if (e.to !== vital) next.push(step);
+        else if (!found.has(step.sign)) found.set(step.sign, step.chain);
       }
     }
+    if (net !== 0 && found.has(net)) return found.get(net)!;
     frontier = next;
   }
-  return [];
+  return [...new Set([...found.values()].flat())];
 }
 
 export function play(spec: GameSpec, state: GameState, lever: string, dir: Direction): GameState {
@@ -195,22 +216,35 @@ export function play(spec: GameSpec, state: GameState, lever: string, dir: Direc
 
 /** Is there any line of play that keeps every vital alive to the end? */
 export function winnable(spec: GameSpec): boolean {
-  let states = [startGame(spec)];
-  while (states.length > 0) {
-    const next = new Map<string, GameState>();
-    for (const s of states) {
-      for (const m of moves(spec, s)) {
-        const after = play(spec, s, m.lever, m.dir);
-        if (after.status === 'won') return true;
-        if (after.status === 'playing') {
-          next.set(JSON.stringify([after.meters, after.levels, after.resting]), after);
-        }
-      }
+  const vitals = vitalsOf(spec);
+  const levers = leversOf(spec);
+  const row = (node: string, dir: Direction) => {
+    const change = push(spec, node, dir).vitals;
+    return vitals.map((v) => change[v]);
+  };
+  // Worked out once, so searching thousands of lines of play stays cheap enough for a small server.
+  const pulls = levers.map((l) => ({ up: row(l, 1), down: row(l, -1) }));
+  const hits = spec.shocks.map((s) => row(s.node, s.delta));
+  const move = (meters: number[], by: number[]) => meters.map((m, i) => clamp(m + by[i], 0, METER_MAX));
+  const dead = new Set<string>();
+  let budget = 6000;
+
+  const survive = (round: number, meters: number[], levels: number[], resting: number): boolean => {
+    if (round >= hits.length) return true;
+    const key = `${round}|${meters}|${levels}|${resting}`;
+    if (dead.has(key) || budget-- <= 0) return false;
+    const struck = move(meters, hits[round]);
+    const next = pulls
+      .flatMap((p, l) => ([1, -1] as const).map((dir) => ({ l, dir, after: move(struck, dir > 0 ? p.up : p.down) })))
+      .filter((m) => m.l !== resting && Math.abs(levels[m.l] + m.dir) <= LEVER_REACH && Math.min(...m.after) > 0)
+      .sort((a, b) => Math.min(...b.after) - Math.min(...a.after));
+    for (const m of next) {
+      if (survive(round + 1, m.after, levels.map((v, i) => (i === m.l ? v + m.dir : v)), m.l)) return true;
     }
-    // Enough to settle any system this size without a runaway search.
-    states = [...next.values()].slice(0, 2500);
-  }
-  return false;
+    dead.add(key);
+    return false;
+  };
+  return survive(0, vitals.map(() => startOf(spec)), levers.map(() => 0), -1);
 }
 
 /** Everything wrong with a system, in words that can be sent back to whoever wrote it. */
@@ -244,7 +278,7 @@ export function checkGame(spec: GameSpec): string[] {
   }
   if (problems.length > 0) return problems;
 
-  let idle = Object.fromEntries(vitals.map((v) => [v, METER_START]));
+  let idle = Object.fromEntries(vitals.map((v) => [v, startOf(spec)]));
   let survives = true;
   spec.shocks.forEach((_, i) => {
     idle = hit(spec, idle, i);
@@ -253,4 +287,82 @@ export function checkGame(spec: GameSpec): string[] {
   if (survives) problems.push('The system survives with nobody playing. The events must hit the same vital at least three times.');
   else if (!winnable(spec)) problems.push('No line of play saves the system. Add levers that help the vitals the events hurt.');
   return problems;
+}
+
+/**
+ * Repairs what can be repaired without changing what the system says: broken links, loops, parts
+ * that do nothing, events that threaten nobody. Then finds a start and an order of events that make
+ * a fair game. A system that is already fair comes back untouched.
+ */
+export function mendGame(spec: GameSpec): GameSpec {
+  if (checkGame(spec).length === 0) return spec;
+  let nodes = spec.nodes.filter((n, i, all) => all.findIndex((x) => x.id === n.id) === i);
+  const role = new Map(nodes.map((n) => [n.id, n.role]));
+  let edges: GameSpec['edges'] = [];
+  for (const e of spec.edges) {
+    const real = role.has(e.from) && role.has(e.to) && role.get(e.to) !== 'lever' && role.get(e.from) !== 'vital';
+    const again = edges.some((x) => x.from === e.from && x.to === e.to);
+    if (real && !again && e.from !== e.to && depths({ ...spec, nodes, edges: [...edges, e] })) edges.push(e);
+  }
+  for (let size = -1; size !== nodes.length; ) {
+    size = nodes.length;
+    nodes = nodes.filter((n) => (n.role === 'vital' ? edges.some((e) => e.to === n.id) : edges.some((e) => e.from === n.id)));
+    edges = edges.filter((e) => nodes.some((n) => n.id === e.from) && nodes.some((n) => n.id === e.to));
+  }
+  const base = { ...spec, nodes, edges };
+  const idle = new Set(leversOf(base).filter((l) => Object.values(push(base, l, 1).vitals).every((v) => v === 0)));
+  base.nodes = nodes.filter((n) => !idle.has(n.id));
+  base.edges = edges.filter((e) => !idle.has(e.from));
+  const known = new Set(base.nodes.map((n) => n.id));
+  const shocks = spec.shocks.filter((s) => known.has(s.node) && Object.values(push(base, s.node, s.delta).vitals).some((v) => v < 0));
+  if (shocks.length < 3) return { ...base, shocks };
+
+  for (let count = shocks.length; count >= Math.min(4, shocks.length); count--) {
+    // The order the events were written in is kept if any start makes it fair.
+    for (let turn = 0; turn < shocks.length; turn++) {
+      for (const start of [4, 3, 2]) {
+        const order = [...shocks.slice(turn), ...shocks.slice(0, turn)].slice(0, count);
+        const candidate = { ...base, shocks: order, start };
+        if (checkGame(candidate).length === 0) return candidate;
+      }
+    }
+  }
+  return { ...base, shocks };
+}
+
+export type Outcome = 'up' | 'down' | 'same';
+const ANSWERS: Outcome[] = ['down', 'up', 'same'];
+
+/**
+ * What to ask the player before a lever moves. The kind of answer changes from turn to turn, so no
+ * single answer pays off. Null once they have shown they know everything this lever does.
+ */
+export function predict(spec: GameSpec, lever: string, dir: Direction, known: Set<string>, turn: number): { vital: string; answer: Outcome } | null {
+  const moved = push(spec, lever, dir).vitals;
+  const open = spec.nodes
+    .filter((n) => n.role === 'vital' && !known.has(`${lever}>${n.id}`))
+    .map((n): { vital: string; answer: Outcome } => {
+      const v = moved[n.id] ?? 0;
+      return { vital: n.id, answer: v > 0 ? 'up' : v < 0 ? 'down' : 'same' };
+    });
+  if (open.every((q) => q.answer === 'same')) return null;
+  const from = (turn + spec.nodes.findIndex((n) => n.id === lever)) % ANSWERS.length;
+  for (let i = 0; i < ANSWERS.length; i++) {
+    const wanted = open.filter((q) => q.answer === ANSWERS[(from + i) % ANSWERS.length]);
+    if (wanted.length > 0) return wanted[turn % wanted.length];
+  }
+  return null;
+}
+
+/** Models put the right answer first. Move it to a place that varies from game to game but stays put within one. */
+export function mixOptions(spec: GameSpec): GameSpec {
+  if (!spec.transfer) return spec;
+  const { options, answer } = spec.transfer;
+  let hash = 0;
+  for (const c of spec.title + spec.transfer.question) hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0;
+  const by = hash % options.length;
+  return {
+    ...spec,
+    transfer: { ...spec.transfer, options: options.map((_, i) => options[(i + by) % options.length]), answer: (answer - by + options.length) % options.length },
+  };
 }

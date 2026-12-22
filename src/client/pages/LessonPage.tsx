@@ -1,25 +1,43 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { reasons, type GameState } from '../../shared/game';
-import type { GameDTO, LessonDTO } from '../../shared/learn';
+import { cardsFor } from '../../shared/anatomy';
+import { push, reasons, type Direction, type GameSpec, type GameState } from '../../shared/game';
+import type { AnatomyDTO, GameDTO, LessonDTO, PathDTO } from '../../shared/learn';
+import { SAMPLE_ANATOMY } from '../../shared/sample-anatomy';
 import { SAMPLE_GAME } from '../../shared/sample-game';
-import { GameBoard } from '../components/GameBoard';
+import { AnatomyBoard } from '../components/AnatomyBoard';
+import { GameBoard, type Prediction } from '../components/GameBoard';
 import { GradeView } from '../components/GradeView';
 import { KeepBox } from '../components/KeepBox';
 import { MarkdownView } from '../components/MarkdownView';
+import { PathLesson, type Piece } from '../components/PathLesson';
+import { MoreWays } from '../components/MoreWays';
 import { Reveal } from '../components/Reveal';
 import { useCortex } from '../cortex/stage';
 import { api, ApiError, type RecallGrade } from '../lib/api';
+import { useMake } from '../lib/use-make';
+
+type Found = Piece & { path?: PathDTO };
+/** Set when a piece is one step of a guided lesson, which has its own title and its own questions. */
+interface Step {
+  keep: boolean;
+}
+const about = { question: '', createdAt: 0, sources: [] };
+/** These two open without an account's data or an AI key. */
+const SAMPLES: Record<string, Found | undefined> = {
+  sample: { game: { id: 'sample', ...about, spec: SAMPLE_GAME } },
+  'sample-anatomy': { anatomy: { id: 'sample-anatomy', ...about, spec: SAMPLE_ANATOMY } },
+};
 
 export function LessonPage() {
   const { id = '' } = useParams();
-  const sample = id === 'sample';
-  const [found, setFound] = useState<{ lesson?: LessonDTO; game?: GameDTO } | null>(null);
+  const sample = SAMPLES[id];
+  const [found, setFound] = useState<Found | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setFound(sample ? { game: { id, question: '', createdAt: 0, spec: SAMPLE_GAME, sources: [] } } : null);
+    setFound(sample ?? null);
     setError(null);
     if (sample) return;
     let gone = false;
@@ -43,13 +61,23 @@ export function LessonPage() {
         <p role="status" className="mind-empty">
           Opening…
         </p>
-      ) : found.lesson ? (
-        <Lesson key={id} lesson={found.lesson} />
-      ) : found.game ? (
-        <Game key={id} game={found.game} sample={sample} />
-      ) : null}
+      ) : found.path ? (
+        <PathLesson key={id} start={found.path} piece={(piece, keep) => <OnePiece found={piece} step={{ keep }} />} />
+      ) : (
+        <OnePiece key={id} found={found} sample={Boolean(sample)} />
+      )}
     </div>
   );
+}
+
+function OnePiece({ found, sample = false, step }: { found: Piece; sample?: boolean; step?: Step }) {
+  if (found.lesson) return <Lesson lesson={found.lesson} step={step} />;
+  if (found.game) return <Game game={found.game} sample={sample} step={step} />;
+  return found.anatomy ? <Anatomy anatomy={found.anatomy} sample={sample} step={step} /> : null;
+}
+
+function Title({ children, step }: { children: string; step?: Step }) {
+  return step ? <h2>{children}</h2> : <h1>{children}</h1>;
 }
 
 function Sources({ sources, missing }: { sources: LessonDTO['sources']; missing?: string }) {
@@ -73,7 +101,7 @@ function Sources({ sources, missing }: { sources: LessonDTO['sources']; missing?
   );
 }
 
-function Lesson({ lesson }: { lesson: LessonDTO }) {
+function Lesson({ lesson, step }: { lesson: LessonDTO; step?: Step }) {
   const cortex = useCortex();
   const [guess, setGuess] = useState('');
   const [opened, setOpened] = useState(false);
@@ -81,6 +109,10 @@ function Lesson({ lesson }: { lesson: LessonDTO }) {
   const [grading, setGrading] = useState(false);
   const [grade, setGrade] = useState<RecallGrade | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [first, setFirst] = useState<number | null>(null);
+  // Parts open one at a time, so each has to be thought about before the next one arrives.
+  const [part, setPart] = useState(0);
+  const finished = opened && part >= lesson.parts.length;
 
   async function check() {
     if (!answer.trim() || grading) return;
@@ -88,6 +120,7 @@ function Lesson({ lesson }: { lesson: LessonDTO }) {
     setError(null);
     try {
       const r = await api.explainLesson(lesson.id, answer.trim());
+      setFirst((f) => (grade && f === null ? grade.score : f));
       setGrade(r.grade);
       cortex.fire(r.grade.score / 100);
     } catch (err) {
@@ -99,7 +132,7 @@ function Lesson({ lesson }: { lesson: LessonDTO }) {
 
   return (
     <>
-      <h1>{lesson.title}</h1>
+      <Title step={step}>{lesson.title}</Title>
       <section className="lesson-guess" aria-labelledby="guess-title">
         <h2 id="guess-title">Guess first</h2>
         <p className="lesson-q">{lesson.guess.question}</p>
@@ -136,29 +169,13 @@ function Lesson({ lesson }: { lesson: LessonDTO }) {
 
       {opened && (
         <>
-          {lesson.parts.map((p, i) => (
-            <Reveal key={i} className="lesson-part">
-              <h2>{p.heading}</h2>
-              <MarkdownView content={p.body} />
-              {p.cites.length > 0 && (
-                <p className="lesson-cites">
-                  From{' '}
-                  {p.cites.map((c, k) => {
-                    const s = lesson.sources[c - 1];
-                    return s ? (
-                      <span key={c}>
-                        {k > 0 && ', '}
-                        <Link to={`/app/knowledge?note=${encodeURIComponent(s.id)}`} className="text-link">
-                          {s.title}
-                        </Link>
-                      </span>
-                    ) : null;
-                  })}
-                </p>
-              )}
-              {p.why && <p className="lesson-why">{p.why}</p>}
-            </Reveal>
+          {lesson.parts.slice(0, part + 1).map((p, i) => (
+            <Part key={i} part={p} sources={lesson.sources} last={i === lesson.parts.length - 1} done={i < part} onNext={() => setPart(i + 1)} />
           ))}
+        </>
+      )}
+      {finished && (
+        <>
           {lesson.analogy && (
             <Reveal className="lesson-part">
               <h2>Think of it as</h2>
@@ -180,11 +197,15 @@ function Lesson({ lesson }: { lesson: LessonDTO }) {
                 {error}
               </p>
             )}
-            {grade && <GradeView grade={grade} />}
+            {grade && <GradeView grade={grade} before={first} />}
+            {grade && grade.missedPoints.length > 0 && <p>Read those parts once more, then write it again from memory. The second try is the one that sticks.</p>}
           </Reveal>
-          <Reveal>
-            <KeepBox lessonId={lesson.id} cards={lesson.cards} suggested={lesson.sources[0]?.folderId} />
-          </Reveal>
+          {(!step || step.keep) && (
+            <Reveal>
+              <KeepBox lessonId={lesson.id} cards={lesson.cards} saved={lesson.saved} suggested={lesson.sources[0]?.folderId} />
+            </Reveal>
+          )}
+          {!step && <MoreWays kind="lesson" question={lesson.question || lesson.title} fromId={lesson.id} />}
           <Sources sources={lesson.sources} missing={lesson.missing} />
         </>
       )}
@@ -192,18 +213,170 @@ function Lesson({ lesson }: { lesson: LessonDTO }) {
   );
 }
 
-function Game({ game, sample }: { game: GameDTO; sample: boolean }) {
+function Part({ part, sources, last, done, onNext }: { part: LessonDTO['parts'][number]; sources: LessonDTO['sources']; last: boolean; done: boolean; onNext: () => void }) {
+  const [thought, setThought] = useState('');
+  const [shown, setShown] = useState(false);
+  const ask = part.why && part.whyAnswer;
+  return (
+    <Reveal className="lesson-part">
+      <h2>{part.heading}</h2>
+      <MarkdownView content={part.body} />
+      {part.cites.length > 0 && (
+        <p className="lesson-cites">
+          From{' '}
+          {part.cites.map((c, k) => {
+            const s = sources[c - 1];
+            return s ? (
+              <span key={c}>
+                {k > 0 && ', '}
+                <Link to={`/app/knowledge?note=${encodeURIComponent(s.id)}`} className="text-link">
+                  {s.title}
+                </Link>
+              </span>
+            ) : null;
+          })}
+        </p>
+      )}
+      {part.why && <p className="lesson-why">{part.why}</p>}
+      {ask && !shown && !done && (
+        <div className="lesson-try">
+          <textarea aria-label={part.why} rows={2} maxLength={1000} value={thought} onChange={(e) => setThought(e.target.value)} placeholder="One sentence is enough." />
+          <button type="button" className="btn-lime" onClick={() => setShown(true)}>
+            {thought.trim() ? 'Compare my answer' : 'I am not sure, show me'}
+          </button>
+        </div>
+      )}
+      {ask && (shown || done) && (
+        <dl className="lesson-answer">
+          {thought.trim() && (
+            <div>
+              <dt>You said</dt>
+              <dd>{thought}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Because</dt>
+            <dd>{part.whyAnswer}</dd>
+          </div>
+        </dl>
+      )}
+      {!done && (!ask || shown) && (
+        <button type="button" className="btn-lime lesson-next" onClick={onNext}>
+          {last ? 'Say it back' : 'Next part'}
+        </button>
+      )}
+    </Reveal>
+  );
+}
+
+/** Cards built from what was missed. Once kept, they stop changing, so playing again cannot offer them twice. */
+function useCards<T>(cards: T[]) {
+  const frozen = useRef<T[] | null>(null);
+  return {
+    cards: frozen.current ?? cards,
+    freeze: () => {
+      frozen.current = cards;
+    },
+  };
+}
+
+function Anatomy({ anatomy, sample, step }: { anatomy: AnatomyDTO; sample: boolean; step?: Step }) {
+  const { spec } = anatomy;
+  const [missed, setMissed] = useState<string[] | null>(null);
+  const [early, setEarly] = useState(false);
+  const { make, making, error } = useMake();
+  const { cards, freeze } = useCards(useMemo(() => cardsFor(spec, missed ?? []), [spec, missed]));
+
+  return (
+    <>
+      <Title step={step}>{spec.title}</Title>
+      <AnatomyBoard
+        spec={spec}
+        busy={making !== null}
+        onInside={sample || step ? undefined : (name) => void make('anatomy', { question: `${name} in ${spec.title}`.slice(0, 500), fromId: anatomy.id })}
+        onRebuilt={setMissed}
+      />
+      {error && (
+        <p role="alert" className="mind-error">
+          {error}
+        </p>
+      )}
+      {sample ? (
+        <p className="lesson-from">
+          This one is an example.{' '}
+          <Link to="/app/learn" className="text-link">
+            Take your own topic to pieces
+          </Link>
+        </p>
+      ) : (
+        <>
+          {step && !step.keep ? null : missed || early ? (
+            <KeepBox key={cards.map((c) => c.frontMd).join()} lessonId={anatomy.id} cards={cards} saved={anatomy.saved} suggested={anatomy.sources[0]?.folderId} onKept={freeze} />
+          ) : (
+            <p className="lesson-from">
+              {anatomy.saved ? `Saved in ${anatomy.saved.folderName}. ` : ''}Rebuild it and your misses become cards, or{' '}
+              <button type="button" className="text-link" onClick={() => setEarly(true)}>
+                choose cards now
+              </button>
+              .
+            </p>
+          )}
+          {!step && <MoreWays kind="anatomy" question={anatomy.question || spec.title} fromId={anatomy.id} />}
+          <Sources sources={anatomy.sources} />
+        </>
+      )}
+    </>
+  );
+}
+
+/** The one idea, then a question the game never showed. Getting it right means the idea travels. */
+function Debrief({ spec, predictions }: { spec: GameSpec; predictions: Prediction[] }) {
+  const [chosen, setChosen] = useState<number | null>(null);
+  const t = spec.transfer;
+  const right = predictions.filter((p) => p.right).length;
+  return (
+    <section className="lesson-part debrief">
+      <h2>What to walk away with</h2>
+      {spec.idea && <p className="anat-idea">{spec.idea}</p>}
+      {predictions.length > 0 && (
+        <p>
+          You predicted {right} of {predictions.length} correctly.
+        </p>
+      )}
+      {t && (
+        <fieldset className="transfer">
+          <legend>Now somewhere else: {t.question}</legend>
+          {t.options.map((o, i) => (
+            <button key={i} type="button" disabled={chosen !== null} data-right={chosen !== null && i === t.answer} data-wrong={chosen === i && i !== t.answer} onClick={() => setChosen(i)}>
+              {o}
+            </button>
+          ))}
+          {chosen !== null && (
+            <p role="status">
+              <b>{chosen === t.answer ? 'Yes, the idea travelled.' : `It is: ${t.options[t.answer]}`}</b> {t.why}
+            </p>
+          )}
+        </fieldset>
+      )}
+    </section>
+  );
+}
+
+function Game({ game, sample, step }: { game: GameDTO; sample: boolean; step?: Step }) {
   const { spec } = game;
   const [end, setEnd] = useState<GameState | null>(null);
+  const [predictions, setPredictions] = useState<Prediction[]>([]);
   const label = (nodeId: string) => spec.nodes.find((n) => n.id === nodeId)?.label ?? nodeId;
 
   // Mistakes make the best cards. Without any, the levers themselves are worth keeping.
-  const cards = useMemo(() => {
+  const found = useMemo(() => {
     if (!end) return [];
-    const wrong = end.mistakes.map((m) => ({
-      frontMd: `${spec.title}: why does moving ${label(m.lever)} ${m.dir > 0 ? 'up' : 'down'} hurt ${label(m.vital)}?`,
-      backMd: m.chain.join(' '),
-    }));
+    const why = (lever: string, dir: Direction, vital: string) => ({
+      frontMd: `${spec.title}: what does moving ${label(lever)} ${dir > 0 ? 'up' : 'down'} do to ${label(vital)}, and why?`,
+      backMd: reasons(spec, lever, vital).join(' '),
+    });
+    const moves = (p: Prediction) => Boolean(push(spec, p.lever, p.dir).vitals[p.vital]);
+    const wrong = [...predictions.filter((p) => !p.right && moves(p)), ...end.mistakes].map((m) => why(m.lever, m.dir, m.vital));
     const links = spec.nodes
       .filter((n) => n.role === 'lever')
       .flatMap((n) =>
@@ -214,12 +387,21 @@ function Game({ game, sample }: { game: GameDTO; sample: boolean }) {
       .filter((c) => c.backMd);
     return [...wrong, ...links].filter((c, i, all) => all.findIndex((x) => x.backMd === c.backMd) === i).slice(0, 5);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [end, spec]);
+  }, [end, spec, predictions]);
+  const { cards, freeze } = useCards(found);
 
   return (
     <>
-      <h1>{spec.title}</h1>
-      <GameBoard spec={spec} onEnd={setEnd} />
+      {/* As one step of a guided lesson, the board's own heading is enough. */}
+      {!step && <h1>{spec.title}</h1>}
+      <GameBoard
+        spec={spec}
+        onEnd={(state, guesses) => {
+          setEnd(state);
+          setPredictions(guesses);
+        }}
+      />
+      {end && <Debrief spec={spec} predictions={predictions} />}
       {end && end.mistakes.length > 0 && (
         <section className="lesson-part">
           <h2>What your choices cost</h2>
@@ -235,7 +417,8 @@ function Game({ game, sample }: { game: GameDTO; sample: boolean }) {
           </ul>
         </section>
       )}
-      {end && !sample && <KeepBox lessonId={game.id} cards={cards} suggested={game.sources[0]?.folderId} />}
+      {end && !sample && (!step || step.keep) && <KeepBox lessonId={game.id} cards={cards} saved={game.saved} suggested={game.sources[0]?.folderId} onKept={freeze} />}
+      {!sample && !step && <MoreWays kind="game" question={game.question || spec.title} fromId={game.id} />}
       {!sample && <Sources sources={game.sources} />}
     </>
   );

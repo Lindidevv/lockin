@@ -32,7 +32,7 @@ export function AppLayout() {
   const cortex = useCortex();
   const isHome = /^\/app\/?$/.test(pathname);
   const isWide = isHome || pathname.startsWith('/app/knowledge');
-  const isDrill = pathname.startsWith('/app/drill');
+  const isDrill = pathname.startsWith('/app/drill') || pathname.startsWith('/app/today');
   const calm = user?.theme === 'studio';
   const [crossing, setCrossing] = useState(() => isHome && !calm && !hasCrossed());
 

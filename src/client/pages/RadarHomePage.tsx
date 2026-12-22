@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Link, useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { DOMAINS, type DomainId } from '../../shared/brand';
+import type { TodayPlan } from '../../shared/today';
 import type { RadarSummary } from '../../shared/types';
 import { HomeBelow } from '../components/HomeBelow';
 import { KineticButton } from '../components/KineticButton';
+import { TodayList } from '../components/TodayList';
 import { TopicCell } from '../components/TopicCell';
 import type { ScreenTopic } from '../cortex/engine';
 import { headline, memoryState, rankTopics, regionOf, STATE_LABEL } from '../cortex/model';
@@ -12,6 +14,7 @@ import { REGION_COLOR } from '../cortex/palette';
 import { useCortex } from '../cortex/stage';
 import { useSceneScroll, type SceneStop } from '../cortex/useSceneScroll';
 import { api, ApiError } from '../lib/api';
+import { prepareToday } from '../lib/prepare';
 
 const LABEL_LIMIT = 6;
 const HIT_RADIUS = 30;
@@ -27,6 +30,7 @@ export function RadarHomePage() {
   const navigate = useNavigate();
   const cortex = useCortex();
   const [radar, setRadar] = useState<RadarSummary | null>(null);
+  const [today, setToday] = useState<TodayPlan | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [domainFilter, setDomainFilter] = useState<string>('all');
   const [showCreate, setShowCreate] = useState(false);
@@ -60,6 +64,22 @@ export function RadarHomePage() {
   useEffect(() => {
     void loadRadar();
   }, [loadRadar]);
+
+  // Read apart from the topics, so home never waits for it. New ways to ask are written while the student looks around.
+  useEffect(() => {
+    let gone = false;
+    api
+      .today()
+      .then((plan) => {
+        if (gone) return;
+        setToday(plan);
+        if (plan.unprepared) void prepareToday();
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, []);
 
   const ranked = useMemo(() => rankTopics(radar?.folders ?? []), [radar]);
   const labelled = useMemo(() => {
@@ -124,6 +144,8 @@ export function RadarHomePage() {
     return best;
   }
 
+  const planned = today?.items.length ?? 0;
+  const recallAt = planned > 0 ? '/app/today' : '/app/drill';
   const cardCount = (radar?.folders ?? []).reduce((n, f) => n + f.totalCards, 0);
 
   // Space starts recall, unless a control has focus and Space already means something there.
@@ -134,12 +156,12 @@ export function RadarHomePage() {
       if (target?.closest('input, textarea, select, button, a')) return;
       if (e.code === 'Space' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
-        navigate('/app/drill');
+        navigate(recallAt);
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [navigate, cardCount]);
+  }, [navigate, cardCount, recallAt]);
 
   async function handleCreateFolder(e: FormEvent) {
     e.preventDefault();
@@ -247,15 +269,15 @@ export function RadarHomePage() {
         </div>
 
         <div className="mind-now">
-          <h1>{headline({ dueTotal: radar.dueTotal, topicCount: radar.folders.length, cardCount })}</h1>
+          <h1>{planned > 0 ? `${planned} ${planned === 1 ? 'thing' : 'things'} to bring back today.` : headline({ dueTotal: radar.dueTotal, topicCount: radar.folders.length, cardCount })}</h1>
           <div className="mind-actions">
             {radar.folders.length === 0 ? (
               <button type="button" className="btn-lime" onClick={() => setShowCreate(true)}>
                 <Plus size={17} /> Add a topic
               </button>
             ) : (
-              <KineticButton to={cardCount > 0 ? '/app/drill' : `/app/folders/${ranked[0].id}`} size="lg">
-                {cardCount === 0 ? 'Add cards' : radar.dueTotal > 0 ? 'Start recall' : 'Practise anyway'}
+              <KineticButton to={cardCount > 0 || planned > 0 ? recallAt : `/app/folders/${ranked[0].id}`} size="lg">
+                {planned > 0 ? "Start today's revision" : cardCount === 0 ? 'Add cards' : radar.dueTotal > 0 ? 'Start recall' : 'Practise anyway'}
               </KineticButton>
             )}
             {cardCount > 0 && (
@@ -292,6 +314,7 @@ export function RadarHomePage() {
       </section>
 
       <section className="mind-topics" aria-labelledby="topics-title">
+        {today && <TodayList plan={today} />}
         <div className="mind-topics-head">
           <h2 id="topics-title">Topics</h2>
           <button
@@ -425,7 +448,7 @@ export function RadarHomePage() {
         )}
       </section>
     </div>
-    {radar.folders.length > 0 && <HomeBelow radar={radar} ranked={ranked} />}
+    {radar.folders.length > 0 && <HomeBelow radar={radar} ranked={ranked} today={today} />}
     </div>
   );
 }

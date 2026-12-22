@@ -101,6 +101,7 @@ export async function revokeSession(db: AppDatabase, c: Context): Promise<void> 
 export async function authenticateImportToken(
   db: AppDatabase,
   authHeader: string | undefined,
+  scope: 'import' | 'export' = 'import',
   nowMs = Date.now(),
 ): Promise<typeof users.$inferSelect | null> {
   if (!authHeader || !authHeader.startsWith('Bearer lkin_')) return null;
@@ -114,7 +115,7 @@ export async function authenticateImportToken(
     .where(eq(importTokens.tokenHash, tokenHash))
     .limit(1);
 
-  if (!found[0]) return null;
+  if (!found[0]?.token.scopes.split(',').includes(scope)) return null;
 
   await db
     .update(importTokens)

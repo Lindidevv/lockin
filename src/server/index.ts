@@ -38,6 +38,7 @@ import {
 } from './gemini';
 import { commitQuota, getDailyQuotaUsage, refundQuota, reserveQuota } from './quota';
 import { registerLearnRoutes } from './learn-routes';
+import { watchAndRemember } from './videos';
 import { seedStarterWorkspace } from './seed-starter';
 import type { AppVariables, Env } from './types';
 
@@ -490,7 +491,7 @@ export function createApp() {
     const saved = await repo.upsertNote(c.get('db'), auth.user.id, {
       folderId: c.req.param('id'),
       authorType: ['', 'file'].includes(parsed.data.origin) ? 'user' : 'ai_summary',
-      origin: parsed.data.origin,
+      origin: parsed.data.origin || 'hand',
       title: parsed.data.title,
       contentMd: sanitizeMarkdown(parsed.data.contentMd),
     });
@@ -576,6 +577,7 @@ export function createApp() {
       const savedNote = await repo.upsertNote(db, auth.user.id, {
         folderId,
         authorType: 'ai_verified',
+        origin: 'gemini',
         title: result.title,
         contentMd: result.verifiedNoteMd,
       });
@@ -739,30 +741,8 @@ export function createApp() {
 
     const jobPromise = (async () => {
       try {
-        const analysis = await watchVideoWithGemini({
-          apiKey,
-          folderName: folder.name,
-          domain: folder.domain,
-          youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
-        });
-
+        const analysis = await watchAndRemember(db, apiKey, videoId, folder);
         const doneAt = Date.now();
-        await db
-          .insert(schema.videoCache)
-          .values({
-            videoId,
-            title: analysis.title,
-            channelName: analysis.channelName,
-            durationSec: null,
-            model: 'gemini-3.8-flash',
-            summaryMd: analysis.summaryMd,
-            aiReferenceMd: analysis.aiReferenceMd,
-            keyMomentsJson: JSON.stringify(analysis.keyMoments),
-            formulasOrCodeJson: JSON.stringify(analysis.formulasOrCode),
-            suggestedCardsJson: JSON.stringify(analysis.suggestedCards),
-            cachedAt: doneAt,
-          })
-          .onConflictDoNothing();
 
         await db
           .update(schema.sources)
@@ -1535,7 +1515,7 @@ export function createApp() {
       tokenHash,
       label,
       prefix: raw.slice(0, 12),
-      scopes: 'import',
+      scopes: 'import,export',
       lastUsedAt: null,
       createdAt: now,
     });
@@ -1654,7 +1634,11 @@ export function createApp() {
     });
   });
 
-  registerLearnRoutes(app, { requireUser, resolveGeminiKey });
+  registerLearnRoutes(app, {
+    requireUser,
+    resolveGeminiKey,
+    tokenOwner: (c) => authenticateImportToken(c.get('db'), c.req.header('Authorization'), 'export'),
+  });
 
   // Fallback to Cloudflare Static Assets (SPA)
   app.all('*', async (c) => {

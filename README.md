@@ -13,13 +13,15 @@ A drill-first, multi-domain learning and spaced-repetition web application built
 
 ## Learning methods
 
+- **Guided lessons** (`/app/learn`): say what you want to understand, or paste a YouTube link. The tutor ranks five ways to learn that topic (watch, take apart, read, play, get tested) with a reason for each. You pick one or more and it builds them into one lesson, in the order that suits the topic.
+- **Today's revision** (`/app/today`): about eight questions on what is closest to being forgotten, with the reason beside each. The kind of question changes: teach it, pick the right one, put it in order, find the mistake, describe the picture. What you miss comes back before you finish.
 - **Lessons and games** (`/app/learn`): ask anything. The tutor reads your matching notes first, cites them and names what they do not cover. A lesson starts with a guess and ends with you explaining it back. A game turns the topic into a cause and effect system to keep alive.
 - **Knowledge** (`/app/knowledge`): every note and every link between notes, inside the cortex.
 - **Notes** from your own writing, pasted AI summaries, `.md`/`.txt` files, video analysis and saved lessons. Any note can suggest recall cards, which wait for your approval.
 - **Recall**: say how sure you are before the answer, forgotten cards return in the same session, and mixed recall takes turns between topics.
 - **Explain it simply** (Feynman) and **Empty your head** (blurting) check a whole topic against your weakest cards.
 
-What leaves the app: the question, the matching note passages, the note you ask for cards from, your explanations and your videos go to Gemini. Nothing is sent until you press the button.
+What leaves the app: the question, the matching note passages, the note you ask for cards from, your explanations and your videos go to Gemini. Opening home or today's revision also sends the questions and answers of the cards picked for today, once each, to have them asked in other ways. Everything else waits until you press a button.
 
 ## Local Development
 
@@ -49,7 +51,8 @@ npm run build
 # 1. Create production D1 database and paste database_id into wrangler.jsonc
 npx wrangler d1 create lockin-db
 
-# 2. Apply schema migrations remotely. Do this BEFORE step 4: the app needs migration 0002
+# 2. Apply schema migrations remotely. Do this BEFORE step 4: the app needs every migration.
+#    0003 also empties the shared video_cache, whose saved moments had wrong times. Notes and cards are not touched
 npm run db:migrate:remote
 
 # 3. Set production secrets
@@ -69,10 +72,43 @@ Then attach your custom domain in **Cloudflare Dashboard → Workers & Pages →
 
 Generate a personal scoped token in `/app/settings`, then run locally (read-only on your vault). Running it again adds new pages and updates changed ones. A page you edited in LOCKIN is never overwritten.
 
-Folders listed in `SKIP_DIRS` are left out on purpose, and each run prints which ones: private and work folders, `raw`, `templates` and `tmp`.
+Folders listed in `tools/skip-dirs.mjs` are left out on purpose, and each run prints which ones: private and work folders, `raw`, `templates` and `tmp`.
 
 
 ```bash
 node tools/import-obsidian.mjs --vault "D:\Obsidian\Lind Brain" --extra "C:\Users\PC1\Desktop\claude\trading-brain\brain-memory" --dry-run
 node tools/import-obsidian.mjs --url "https://your-domain.com" --token "lkin_..." --vault "D:\Obsidian\Lind Brain" --extra "C:\Users\PC1\Desktop\claude\trading-brain\brain-memory"
 ```
+
+## Sending what you learn back to the vault
+
+Every lesson, breakdown, game and note made in LOCKIN can be copied into `wiki/outputs/LockIn/<topic>/`, with links between them and to the vault pages they used. Make a token in `/app/settings`, then put this in `.env.vault` (git ignores it):
+
+```bash
+LOCKIN_URL=https://your-domain.com
+LOCKIN_TOKEN=lkin_...
+LOCKIN_VAULT=/path/to/your-vault
+```
+
+```bash
+node tools/sync-to-vault.mjs --dry-run   # show what would be written
+node tools/sync-to-vault.mjs             # write it
+node tools/sync-to-vault.mjs --install   # do that every hour (Windows Task Scheduler)
+```
+
+It writes only in that folder. A page you edited is never overwritten, a page you deleted is not brought back, and a page you renamed or moved stays where you put it.
+
+## Pictures from videos
+
+The site cannot open a video itself, so lessons play the exact moment from YouTube. A helper on your PC adds a still for each moment, which also makes "Describe the picture" questions possible. It needs `yt-dlp` and `ffmpeg`, plus `agent-reach` to search when YouTube will not answer the site, and uses the same `.env.vault`:
+
+```bash
+node tools/study-helper.mjs              # do what is waiting
+node tools/study-helper.mjs --install    # check every 10 minutes (Windows Task Scheduler)
+```
+
+Each video is downloaded to a temporary folder, three stills are taken per moment, the most detailed is sent, and the download is deleted. When YouTube refuses for a while, the moments wait for the next run, for up to a month.
+
+## Paying for Gemini
+
+A key saved in `/app/settings` is used instead of the site's own, without LOCKIN's daily limits. Google does not allow other apps to sign in with a Gemini subscription, but Google AI Pro and Ultra include monthly credits that a billed API key can use. Settings has the steps.

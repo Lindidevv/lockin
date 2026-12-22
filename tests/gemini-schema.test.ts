@@ -4,6 +4,7 @@ import {
   heuristicGrade,
   sanitizeMarkdown,
   VideoAnalysisSchema,
+  extractJsonText,
 } from '../src/server/gemini';
 
 describe('Gemini YouTube extractor, sanitizer & rubric grader', () => {
@@ -21,6 +22,40 @@ describe('Gemini YouTube extractor, sanitizer & rubric grader', () => {
     expect(clean).not.toContain('<script');
     expect(clean).not.toContain('onerror');
     expect(clean).toContain('Safe text.');
+  });
+
+  it('reads video times written like a clock, so 1:24 is never taken for 124 seconds', () => {
+    const { keyMoments, suggestedCards } = VideoAnalysisSchema.parse({
+      title: 'Engines',
+      summaryMd: 'Four strokes',
+      aiReferenceMd: 'Four strokes',
+      keyMoments: [
+        { timestamp: '1:24', label: 'Intake', concept: 'Air goes in' },
+        { timestamp: '01:02:03', label: 'Exhaust', concept: 'Gas goes out' },
+        { timestamp: 'near the end', label: 'Recap', concept: 'All four' },
+      ],
+      suggestedCards: [{ frontMd: 'First stroke?', backMd: 'Intake', timestamp: '0:45' }],
+    });
+    expect(keyMoments.map((m) => m.timestampSec)).toEqual([84, 3723]);
+    expect(suggestedCards[0].sourceTimestampSec).toBe(45);
+  });
+
+  it('keeps a whole video when one label runs long or one kind is new', () => {
+    const out = VideoAnalysisSchema.parse({
+      title: 'T'.repeat(300),
+      summaryMd: 's',
+      aiReferenceMd: 'r',
+      keyMoments: [{ timestamp: '0:10', label: 'L'.repeat(200), concept: 'C'.repeat(900), visualDetail: 'V'.repeat(900) }],
+      formulasOrCode: [{ title: 'Order', kind: 'table', content: '1-3-4-2' }],
+    });
+    expect(out.keyMoments[0].label).toHaveLength(120);
+    expect(out.formulasOrCode[0].kind).toBe('diagram');
+  });
+
+  it('reads JSON whose text contains a code block', () => {
+    const answer = { summaryMd: 'Run this:\n```json\n{"a":1}\n```\nDone' };
+    expect(JSON.parse(extractJsonText(JSON.stringify(answer)))).toEqual(answer);
+    expect(JSON.parse(extractJsonText('```json\n{"a":1}\n```'))).toEqual({ a: 1 });
   });
 
   it('validates strict VideoAnalysisSchema and rejects malformed output', () => {

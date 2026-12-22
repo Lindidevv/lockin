@@ -13,6 +13,7 @@ import { LessonPage } from './pages/LessonPage';
 import { QuizzesPage } from './pages/QuizzesPage';
 import { RadarHomePage } from './pages/RadarHomePage';
 import { SettingsPage } from './pages/SettingsPage';
+import { TodayPage } from './pages/TodayPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -49,6 +50,7 @@ export function App() {
             <Route path="learn" element={<LearnPage />} />
             <Route path="learn/:id" element={<LessonPage />} />
             <Route path="explain" element={<ExplainPage />} />
+            <Route path="today" element={<TodayPage />} />
             <Route path="drill" element={<DrillArenaPage />} />
             <Route path="folders/:id" element={<FolderDetailPage />} />
             <Route path="quizzes" element={<QuizzesPage />} />

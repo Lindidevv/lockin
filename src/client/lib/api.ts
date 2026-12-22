@@ -1,6 +1,8 @@
 import type { DomainId } from '../../shared/brand';
 import type { KnowledgeGraph } from '../../shared/graph';
-import type { GameDTO, LessonDTO, LessonListItem } from '../../shared/learn';
+import type { AnatomyDTO, GameDTO, LessonDTO, LessonListItem, PathDTO } from '../../shared/learn';
+import type { Advice, Method } from '../../shared/path';
+import type { TodayItem, TodayPlan } from '../../shared/today';
 import type {
   CardDTO,
   FolderWithHealth,
@@ -37,12 +39,24 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+/** Minutes ahead of UTC, so today starts at the student's own midnight. */
+const tz = () => -new Date().getTimezoneOffset();
+
 export interface RecallGrade {
   score: number;
   passed: boolean;
   recommendedRating: 1 | 2 | 3 | 4;
   feedback: string;
   missedPoints: string[];
+  /** Aimed at the biggest gap. Missing when no AI did the checking. */
+  nextQuestion?: string;
+}
+
+export interface AskPayload {
+  question: string;
+  noteId?: string;
+  /** The lesson, game or breakdown this one grew out of. The two stay joined. */
+  fromId?: string;
 }
 
 export const api = {
@@ -117,13 +131,15 @@ export const api = {
   graph: () => req<KnowledgeGraph>('/api/graph'),
 
   // Lessons and games
-  createLesson: (payload: { question: string; noteId?: string }) =>
+  createLesson: (payload: AskPayload) =>
     req<{ lesson: LessonDTO }>('/api/lessons', { method: 'POST', body: JSON.stringify(payload) }),
-  createGame: (payload: { question: string; noteId?: string }) =>
+  createAnatomy: (payload: AskPayload) =>
+    req<{ anatomy: AnatomyDTO }>('/api/anatomies', { method: 'POST', body: JSON.stringify(payload) }),
+  createGame: (payload: AskPayload) =>
     req<{ game: GameDTO }>('/api/games', { method: 'POST', body: JSON.stringify(payload) }),
   listLessons: () => req<{ lessons: LessonListItem[] }>('/api/lessons'),
   getLesson: (id: string) =>
-    req<{ lesson?: LessonDTO; game?: GameDTO }>(`/api/lessons/${encodeURIComponent(id)}`),
+    req<{ lesson?: LessonDTO; game?: GameDTO; anatomy?: AnatomyDTO; path?: PathDTO }>(`/api/lessons/${encodeURIComponent(id)}`),
   deleteLesson: (id: string) =>
     req<{ ok: boolean }>(`/api/lessons/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   keepLesson: (id: string, payload: { folderId: string; cards: { frontMd: string; backMd: string }[] }) =>
@@ -191,6 +207,25 @@ export const api = {
       `/api/cards/${encodeURIComponent(cardId)}/reexplain`,
       { method: 'POST' },
     ),
+  // Guided lessons
+  adviseMethods: (payload: { question: string; noteId?: string }) =>
+    req<{ advice: Advice }>('/api/learn/advise', { method: 'POST', body: JSON.stringify(payload) }),
+  createPath: (payload: { question: string; noteId?: string; methods: Method[]; advice: Advice }) =>
+    req<{ path: PathDTO }>('/api/paths', { method: 'POST', body: JSON.stringify(payload) }),
+  findVideos: (id: string) => req<{ path: PathDTO }>(`/api/paths/${encodeURIComponent(id)}/videos`, { method: 'POST' }),
+  watchVideo: (id: string, videoId: string, title?: string) =>
+    req<{ path: PathDTO }>(`/api/paths/${encodeURIComponent(id)}/watch`, { method: 'POST', body: JSON.stringify({ videoId, title }) }),
+  pathRecall: (id: string) => req<{ items: TodayItem[] }>(`/api/paths/${encodeURIComponent(id)}/recall`, { method: 'POST' }),
+
+  // Today's revision
+  today: () => req<TodayPlan>(`/api/today?tz=${tz()}`),
+  prepareToday: (more: boolean) => req<{ written: number }>(`/api/today/prepare?tz=${tz()}${more ? '&more=1' : ''}`, { method: 'POST' }),
+  todayItems: (more: boolean) => req<{ items: TodayItem[] }>(`/api/today/items?tz=${tz()}${more ? '&more=1' : ''}`),
+  gradeToday: (id: string, format: 'teach' | 'picture', answer: string) =>
+    req<{ grade: RecallGrade }>('/api/today/grade', { method: 'POST', body: JSON.stringify({ id, format, answer }) }),
+  reviewToday: (payload: { id: string; rating: 1 | 2 | 3 | 4; userAnswerText?: string; aiScore?: number; aiFeedback?: string; durationMs?: number }) =>
+    req<{ review: { cardId: string; nextDueAt: number } }>('/api/today/review', { method: 'POST', body: JSON.stringify(payload) }),
+
   drillQueue: (opts?: { folderId?: string; cram?: boolean; mix?: boolean }) => {
     const qs = new URLSearchParams();
     if (opts?.folderId) qs.set('folderId', opts.folderId);

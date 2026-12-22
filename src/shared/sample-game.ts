@@ -40,4 +40,15 @@ export const SAMPLE_GAME: GameSpec = {
     { title: 'Breaking news', text: 'The facts change every few minutes and stored pages fall behind.', node: 'stale', delta: 1 },
     { title: 'A second wave', text: 'A bigger site links to you and the crowd returns.', node: 'traffic', delta: 1 },
   ],
+  idea: 'Every fix moves the problem somewhere else. Stored copies buy speed and cost truth. More machines buy speed and cost money.',
+  transfer: {
+    question: 'A shop prints its price list once a month so staff never have to look prices up. What is the printed list most like, and what will go wrong?',
+    options: [
+      'Cache time: answers are quick, but some prices will be out of date',
+      'More servers: answers are quick, but the shop pays more every hour',
+      'A visitor limit: fewer customers get served',
+    ],
+    answer: 0,
+    why: 'The list is a stored copy. It saves asking every time and goes stale when the original changes.',
+  },
 };

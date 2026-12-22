@@ -37,5 +37,5 @@ export function startApi(extra: Partial<Env> = {}) {
       return { status: r.status, data: (await r.json()) as T };
     };
   }
-  return { signUp, db: env.DB };
+  return { signUp, db: env.DB, request: (path: string, init?: RequestInit) => app.request(path, init, env) };
 }

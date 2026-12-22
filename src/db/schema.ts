@@ -1,4 +1,4 @@
-import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
@@ -116,9 +116,24 @@ export const cards = sqliteTable('cards', {
   lapses: integer('lapses').notNull().default(0),
   fsrsState: integer('fsrs_state').notNull().default(0),
   lastReviewAt: integer('last_review_at'),
+  variantsJson: text('variants_json').notNull().default(''),
+  noteId: text('note_id'),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });
+
+export const videoFrames = sqliteTable(
+  'video_frames',
+  {
+    userId: text('user_id').notNull(),
+    videoId: text('video_id').notNull(),
+    second: integer('second').notNull(),
+    status: text('status').notNull().default('wanted'),
+    jpegBase64: text('jpeg_base64').notNull().default(''),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.videoId, t.second] })],
+);
 
 export const reviewLogs = sqliteTable('review_logs', {
   id: text('id').primaryKey(),

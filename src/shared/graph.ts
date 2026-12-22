@@ -6,6 +6,8 @@ export interface GraphNode {
   folderId: string;
   folderName: string;
   domain: DomainId;
+  /** Made here by learning something, not brought in or typed. */
+  learned?: boolean;
   /** How many other notes this one is connected to. */
   degree: number;
 }
@@ -26,6 +28,14 @@ export function extractLinks(md: string): string[] {
     if (name) found.add(name);
   }
   return [...found].slice(0, 200);
+}
+
+/** Titles of other notes that a text names word for word. One-word titles are left out: they turn up by chance. */
+export function mentions(text: string, titles: string[], own: string): string[] {
+  const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+  const said = words(text);
+  const found = titles.filter((t) => key(t) !== key(own) && words(t).trim().includes(' ') && said.includes(words(t)));
+  return [...new Set(found)].slice(0, 12);
 }
 
 export function buildGraph(

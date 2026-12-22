@@ -23,6 +23,7 @@ export function KnowledgePage() {
   const [noteError, setNoteError] = useState(false);
   const [query, setQuery] = useState('');
   const [folder, setFolder] = useState<string | null>(null);
+  const [learnedOnly, setLearnedOnly] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const [shown, setShown] = useState(40);
   const search = useDeferredValue(query.trim().toLowerCase());
@@ -68,11 +69,12 @@ export function KnowledgePage() {
   }, [graph]);
   const list = useMemo(() => {
     const from = (graph?.nodes ?? []).filter(
-      (n) => (!folder || n.folderId === folder) && (!search || n.title.toLowerCase().includes(search)),
+      (n) => (!learnedOnly || n.learned) && (!folder || n.folderId === folder) && (!search || n.title.toLowerCase().includes(search)),
     );
     return from.sort((a, b) => b.degree - a.degree || a.title.localeCompare(b.title));
-  }, [graph, folder, search]);
-  useEffect(() => setShown(40), [folder, search]);
+  }, [graph, folder, search, learnedOnly]);
+  const learned = useMemo(() => (graph?.nodes ?? []).filter((n) => n.learned).length, [graph]);
+  useEffect(() => setShown(40), [folder, search, learnedOnly]);
 
   const open = noteId && byId.has(noteId) ? byId.get(noteId)! : null;
   const near = open ? (joined.get(open.id) ?? []) : [];
@@ -82,7 +84,13 @@ export function KnowledgePage() {
     cortex.hoverNote(null);
     setHover(null);
   }, [cortex, graph, noteId]);
+  // The brain shows what the filters leave, so a group can be seen on its own.
+  useEffect(() => {
+    const kept = (graph?.nodes ?? []).filter((n) => (!learnedOnly || n.learned) && (!folder || n.folderId === folder));
+    cortex.showOnly(graph && (learnedOnly || folder) ? new Set(kept.map((n) => n.id)) : null);
+  }, [cortex, graph, folder, learnedOnly]);
   useEffect(() => () => {
+    cortex.showOnly(null);
     cortex.selectNote(null);
     cortex.hoverNote(null);
   }, [cortex]);
@@ -162,7 +170,7 @@ export function KnowledgePage() {
     ? [...(open ? [open, ...near.slice(0, 7)] : []), ...(hover && byId.has(hover) ? [byId.get(hover)!] : [])]
         .filter((n, i, all) => all.findIndex((x) => x.id === n.id) === i)
         .map((n) => ({ id: n.id, text: n.title, domain: n.domain }))
-    : folders.map((f) => ({ id: `folder:${f.id}`, text: f.name, domain: f.domain }));
+    : folders.filter((f) => (!folder || f.id === folder) && (!learnedOnly || graph.nodes.some((n) => n.learned && n.folderId === f.id))).map((f) => ({ id: `folder:${f.id}`, text: f.name, domain: f.domain }));
 
   return (
     <div className="know">
@@ -311,6 +319,12 @@ export function KnowledgePage() {
                     ))}
                   </select>
                 </label>
+                {learned > 0 && (
+                  <label className="know-learned">
+                    <input type="checkbox" checked={learnedOnly} onChange={(e) => setLearnedOnly(e.target.checked)} />
+                    Only what I learned here ({learned})
+                  </label>
+                )}
                 <h2>{search ? plural(list.length, 'match', 'matches') : 'Most connected'}</h2>
                 <ul className="know-list">
                   {list.slice(0, shown).map((n) => (

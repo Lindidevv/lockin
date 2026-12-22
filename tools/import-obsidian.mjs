@@ -13,6 +13,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { SKIP_DIRS } from './skip-dirs.mjs';
 
 function parseArgs(argv) {
   const out = { extra: [], dryRun: false, maxFiles: 5000 };
@@ -27,21 +28,6 @@ function parseArgs(argv) {
   }
   return out;
 }
-
-const SKIP_DIRS = new Set([
-  '.obsidian',
-  '.git',
-  '.trash',
-  'node_modules',
-  'tmp',
-  'templates',
-  'raw',
-  '000 - Claude Context',
-  '100 - Me',
-  '200 - Nomara (Work)',
-  '800 - Behamics (Work)',
-  '383-tregu-f1-pipeline-source',
-]);
 
 function inferFolderAndDomain(relPath, isExtraTrading) {
   if (isExtraTrading) {
@@ -174,7 +160,7 @@ async function main() {
   }
 
   if (skipped.size > 0) {
-    console.log(`Left out on purpose (SKIP_DIRS in this file): ${[...skipped].join(', ')}`);
+    console.log(`Left out on purpose (tools/skip-dirs.mjs): ${[...skipped].join(', ')}`);
   }
   console.log(`Links between notes: ${items.reduce((n, i) => n + i.links.length, 0)}`);
 

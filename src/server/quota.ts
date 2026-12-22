@@ -6,6 +6,8 @@ import type { AppDatabase } from './types';
 
 export type QuotaAction = 'video_watch' | 'quiz_gen' | 'note_verify';
 
+const WHAT: Record<QuotaAction, string> = { video_watch: 'videos', quiz_gen: 'AI lessons, games and quizzes', note_verify: 'AI checks' };
+
 const DAY_MS = 86_400_000;
 const STALE_LOCK_MS = 10 * 60_000; // 10 min safety expiry for crashed jobs
 
@@ -105,7 +107,7 @@ export async function reserveQuota(
   if (!params.usingByok && used + costUnits > limit) {
     return {
       allowed: false,
-      reason: `Daily ${params.action.replace('_', ' ')} limit reached (${used}/${limit}). Add your own Gemini API key in Settings for unlimited runs.`,
+      reason: `Daily limit reached: all ${limit} of your ${WHAT[params.action]} are used. More free up within 24 hours, or add your own Gemini key in Settings.`,
       used,
       limit,
     };

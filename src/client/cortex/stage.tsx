@@ -16,6 +16,7 @@ interface CortexApi {
   setGraph: (graph: KnowledgeGraph) => void;
   selectNote: (id: string | null) => void;
   hoverNote: (id: string | null) => void;
+  showOnly: (ids: Set<string> | null) => void;
   pick: (x: number, y: number) => string | null;
   orbit: (dx: number, dy: number) => void;
   zoom: (factor: number) => void;
@@ -89,6 +90,7 @@ export function CortexProvider({ children }: { children: React.ReactNode }) {
         engine.setScene(latest.current.scene.view, latest.current.scene.topicId);
         if (driveRef.current?.view === latest.current.scene.view) engine.drive(driveRef.current.to);
         engine.selectNote(noteRef.current);
+        engine.showOnly(onlyRef.current);
         window.addEventListener('pointermove', onPointer, { passive: true });
         document.addEventListener('visibilitychange', onVisible);
       })
@@ -142,6 +144,11 @@ export function CortexProvider({ children }: { children: React.ReactNode }) {
     graphRef.current = graph;
     void engineRef.current?.setGraph(graph);
   }, []);
+  const onlyRef = useRef<Set<string> | null>(null);
+  const showOnly = useCallback((ids: Set<string> | null) => {
+    onlyRef.current = ids;
+    engineRef.current?.showOnly(ids);
+  }, []);
   const selectNote = useCallback((id: string | null) => {
     noteRef.current = id;
     engineRef.current?.selectNote(id);
@@ -155,6 +162,7 @@ export function CortexProvider({ children }: { children: React.ReactNode }) {
       track,
       setGraph,
       selectNote,
+      showOnly,
       hoverNote: (id: string | null) => engineRef.current?.hoverNote(id),
       pick: (x: number, y: number) => engineRef.current?.pick(x, y) ?? null,
       orbit: (dx: number, dy: number) => engineRef.current?.orbit(dx, dy),
@@ -164,7 +172,7 @@ export function CortexProvider({ children }: { children: React.ReactNode }) {
         engineRef.current?.drive(to);
       },
     }),
-    [setTopics, focus, fire, refresh, track, setGraph, selectNote],
+    [setTopics, focus, fire, refresh, track, setGraph, selectNote, showOnly],
   );
 
   // A signed-out visitor sees a sample cortex, never the previous person's topics.

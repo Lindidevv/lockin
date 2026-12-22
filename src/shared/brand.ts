@@ -15,6 +15,7 @@ export const DOMAINS = [
 ] as const;
 
 export type DomainId = (typeof DOMAINS)[number]['id'];
+export const DOMAIN_IDS = DOMAINS.map((d) => d.id) as [DomainId, ...DomainId[]];
 
 export const PLAN_LIMITS = {
   free: { videoWatchesPerDay: 3, quizGensPerDay: 10, noteVerifyPerDay: 15, maxUploadMb: 20 },

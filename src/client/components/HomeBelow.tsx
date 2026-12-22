@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'motion/react';
 import type { KnowledgeGraph } from '../../shared/graph';
+import type { TodayPlan } from '../../shared/today';
 import type { FolderWithHealth, RadarSummary } from '../../shared/types';
 import { memoryState, regionOf } from '../cortex/model';
 import { REGION_COLOR } from '../cortex/palette';
@@ -14,7 +15,7 @@ import { RecalledHeading, Reveal } from './Reveal';
 const INDEX_PAGE = /\b(index|overview|log|readme)$/i;
 
 /** Everything under the cortex on home: what to do today, what you know, and what fades next. */
-export function HomeBelow({ radar, ranked }: { radar: RadarSummary; ranked: FolderWithHealth[] }) {
+export function HomeBelow({ radar, ranked, today }: { radar: RadarSummary; ranked: FolderWithHealth[]; today: TodayPlan | null }) {
   const cortex = useCortex();
   const reduce = useReducedMotion();
   const knownRef = useRef<HTMLElement | null>(null);
@@ -54,7 +55,18 @@ export function HomeBelow({ radar, ranked }: { radar: RadarSummary; ranked: Fold
   const withCards = ranked.some((t) => t.totalCards > 0);
 
   const steps: Step[] = [];
-  if (radar.dueTotal > 0) {
+  if (today && today.items.length > 0) {
+    steps.push({
+      key: 'today',
+      title: `Revise ${today.items.length} ${today.items.length === 1 ? 'thing' : 'things'}`,
+      by: 'Mixed questions, about ten minutes',
+      body: (
+        <Link to="/app/today" className="text-link">
+          Start with what is closest to being forgotten
+        </Link>
+      ),
+    });
+  } else if (radar.dueTotal > 0) {
     steps.push({
       key: 'due',
       title: `Recall ${radar.dueTotal} ${radar.dueTotal === 1 ? 'card' : 'cards'}`,
@@ -81,7 +93,7 @@ export function HomeBelow({ radar, ranked }: { radar: RadarSummary; ranked: Fold
   steps.push({
     key: 'new',
     title: 'Understand one new thing',
-    by: 'A lesson or a game',
+    by: 'In the way that suits it best',
     body: (
       <Link to="/app/learn" className="text-link">
         Ask anything, built from your own notes

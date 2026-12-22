@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SAMPLE_GAME } from '../src/shared/sample-game';
-import { checkGame, moves, play, push, startGame, winnable, type GameSpec } from '../src/shared/game';
+import { checkGame, mendGame, moves, play, predict, push, reasons, startGame, winnable, type GameSpec } from '../src/shared/game';
 
 /** Two levers, two vitals. Fan cools the room but burns money; blinds cool it for free but darken it. */
 const room: GameSpec = {
@@ -138,5 +138,84 @@ describe('a vital at the bottom', () => {
       state = play(spec, state, m.lever, m.dir);
     }
     expect(Math.min(...Object.values(state.meters))).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('a system that is nearly right', () => {
+  it('is mended instead of thrown away', () => {
+    const messy: GameSpec = {
+      ...room,
+      nodes: [...room.nodes, { id: 'radio', label: 'Radio', role: 'lever', what: 'Plays music' }],
+      edges: [...room.edges, { from: 'comfort', to: 'heat', sign: 1, why: 'A loop.' }, { from: 'fan', to: 'ghost', sign: 1, why: 'Nowhere.' }],
+      shocks: [...room.shocks, { title: 'A cool breeze', text: 'Lovely.', node: 'heat', delta: -1 }],
+    };
+    expect(checkGame(messy).length).toBeGreaterThan(0);
+    const mended = mendGame(messy);
+    expect(checkGame(mended)).toEqual([]);
+    expect(mended.nodes.map((n) => n.id)).not.toContain('radio');
+    expect(mended.shocks.map((s) => s.title)).toEqual(['Noon', 'Heatwave', 'Oven']);
+  });
+
+  it('starts closer to the edge when the events alone would not be a threat', () => {
+    const gentle = { ...room, shocks: [...room.shocks.slice(0, 2), { title: 'Bill', text: 'Prices rise.', node: 'power', delta: 1 as const }] };
+    expect(checkGame(gentle).join()).toMatch(/nobody/);
+    const mended = mendGame(gentle);
+    expect(checkGame(mended)).toEqual([]);
+    expect(startGame(mended).meters.comfort).toBeLessThan(startGame(gentle).meters.comfort);
+  });
+
+  it('leaves a fair system exactly as it was', () => {
+    expect(mendGame(room)).toEqual(room);
+  });
+});
+
+describe('predicting before pulling', () => {
+  it('is right about where each vital goes, and says when a lever never reaches it', () => {
+    const seen = new Map<string, string>();
+    for (let turn = 0; turn < 40; turn++) {
+      for (const lever of ['fan', 'blinds']) {
+        const q = predict(room, lever, 1, new Set(), turn)!;
+        seen.set(`${lever}>${q.vital}`, q.answer);
+      }
+    }
+    expect(Object.fromEntries(seen)).toEqual({ 'fan>money': 'down', 'fan>comfort': 'up', 'blinds>comfort': 'up', 'blinds>money': 'same' });
+  });
+  it('cannot be passed by always giving the same answer', () => {
+    const count = { up: 0, down: 0, same: 0 };
+    for (let run = 0; run < 60; run++) {
+      let s = startGame(SAMPLE_GAME);
+      for (let turn = 0; s.status === 'playing'; turn++) {
+        const legal = moves(SAMPLE_GAME, s);
+        const m = legal[(run * 7 + turn * 3) % legal.length];
+        const q = predict(SAMPLE_GAME, m.lever, m.dir, new Set(), turn);
+        if (q) count[q.answer]++;
+        s = play(SAMPLE_GAME, s, m.lever, m.dir);
+      }
+    }
+    const total = count.up + count.down + count.same;
+    expect(Math.max(count.up, count.down, count.same) / total).toBeLessThan(0.55);
+    expect(Math.min(count.up, count.down, count.same) / total).toBeGreaterThan(0.1);
+  });
+  it('gives the reason that fits what happens when a lever pulls both ways', () => {
+    // The short way cools the room. Two longer ways together warm it more, so the net effect is worse comfort.
+    const mixed: GameSpec = {
+      ...room,
+      nodes: [...room.nodes, { id: 'motor', label: 'Motor', role: 'link', what: 'Runs hot' }, { id: 'draught', label: 'Draught', role: 'link', what: 'Dry air' }],
+      edges: [
+        { from: 'fan', to: 'comfort', sign: 1, why: 'A breeze feels good.' },
+        { from: 'fan', to: 'motor', sign: 1, why: 'The motor warms up.' },
+        { from: 'motor', to: 'comfort', sign: -1, why: 'Its heat fills the room.' },
+        { from: 'fan', to: 'draught', sign: 1, why: 'Air is stirred.' },
+        { from: 'draught', to: 'comfort', sign: -1, why: 'It dries your eyes.' },
+      ],
+    };
+    expect(push(mixed, 'fan', 1).vitals.comfort).toBe(-1);
+    expect(reasons(mixed, 'fan', 'comfort')).toEqual(['The motor warms up.', 'Its heat fills the room.']);
+    // When they cancel, both sides are told.
+    const even = { ...mixed, edges: mixed.edges.slice(0, 3) };
+    expect(reasons(even, 'fan', 'comfort')).toEqual(['A breeze feels good.', 'The motor warms up.', 'Its heat fills the room.']);
+  });
+  it('stops asking about what the player already got right', () => {
+    expect(predict(room, 'blinds', 1, new Set(['blinds>comfort']), 0)).toBeNull();
   });
 });

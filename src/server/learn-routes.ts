@@ -1,22 +1,40 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, notExists, notInArray, sql, type AnyColumn } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { repo } from '../db/repo';
-import { lessons } from '../db/schema';
+import { cards, folders, lessons, notes, videoFrames } from '../db/schema';
+import { anatomyAsNote, AnatomySchema } from '../shared/anatomy';
 import { GameSpecSchema, type GameSpec } from '../shared/game';
-import { LessonSchema, withoutFrontmatter, type LessonBody, type LessonSource } from '../shared/learn';
+import {
+  LessonSchema,
+  SavedSchema,
+  withoutFrontmatter,
+  type LearnedExport,
+  type LearnKind,
+  type PieceKind,
+  type LessonBody,
+  type LessonSource,
+  type Place,
+  type Saved,
+} from '../shared/learn';
+import { pathAsNote, PathSchema, type Method } from '../shared/path';
 import type { SafeUser } from '../shared/types';
 import { randomId } from './crypto';
 import { gradeRecallAnswer, sanitizeMarkdown } from './gemini';
 import { commitQuota, refundQuota, reserveQuota, type QuotaAction } from './quota';
+import { registerPathRoutes } from './path-routes';
 import { findPassages } from './search';
-import { writeCards, writeGame, writeLesson } from './tutor';
+import { registerTodayRoutes } from './today-routes';
+import { writeAnatomy, writeCards, writeGame, writeLesson, type Known } from './tutor';
 import type { AppDatabase, AppVariables, Env } from './types';
 
 type App = Hono<{ Bindings: Env; Variables: AppVariables }>;
-type Ctx = Context<{ Bindings: Env; Variables: AppVariables }>;
+export type LearnApp = App;
+export type Ctx = Context<{ Bindings: Env; Variables: AppVariables }>;
 
 interface Deps {
+  /** The owner of an import token, for the sync tool that runs without a browser. */
+  tokenOwner: (c: Ctx) => Promise<{ id: string } | null>;
   requireUser: (c: Ctx) => { user: SafeUser; rawUser: NonNullable<AppVariables['rawUser']> } | null;
   resolveGeminiKey: (
     env: Env,
@@ -24,7 +42,7 @@ interface Deps {
   ) => Promise<{ apiKey: string | undefined; usingByok: boolean; byokError?: string }>;
 }
 
-const Ask = z.object({ question: z.string().trim().min(3).max(500), noteId: z.string().max(100).optional() });
+const Ask = z.object({ question: z.string().trim().min(3).max(500), noteId: z.string().max(100).optional(), fromId: z.string().max(100).optional() });
 const Answer = z.object({ answer: z.string().trim().min(1).max(8000) });
 const tooLong = (e: z.ZodError) => e.issues.some((i) => i.code === 'too_big');
 const TOO_LONG = 'Keep your explanation under 8,000 characters.';
@@ -36,11 +54,16 @@ const Keep = z.object({
 const Sources = z
   .array(z.object({ id: z.string(), title: z.string(), folderId: z.string(), folderName: z.string() }))
   .default([]);
-const StoredLesson = LessonSchema.extend({ sources: Sources });
-const StoredGame = z.object({ spec: GameSpecSchema, sources: Sources });
+const saved = SavedSchema.optional().catch(undefined);
+/** The explanation that scored highest so far, as it was put in the note. */
+const Best = z.object({ score: z.number(), words: z.string() });
+const StoredLesson = LessonSchema.extend({ sources: Sources, saved, best: Best.optional().catch(undefined) });
+const StoredGame = z.object({ spec: GameSpecSchema, sources: Sources, saved });
+const StoredAnatomy = z.object({ spec: AnatomySchema, sources: Sources, saved });
+const StoredPath = PathSchema.extend({ sources: Sources, saved });
 
-/** Reads back a saved lesson or game. Null when the saved data is damaged or from an older shape. */
-function readBody(row: { kind: string; bodyJson: string }) {
+/** Reads back something saved. Null when the saved data is damaged or from an older shape. */
+export function readBody(row: { kind: string; bodyJson: string }) {
   let raw: unknown;
   try {
     raw = JSON.parse(row.bodyJson);
@@ -51,9 +74,23 @@ function readBody(row: { kind: string; bodyJson: string }) {
     const game = StoredGame.safeParse(raw);
     return game.success ? { game: game.data } : null;
   }
+  if (row.kind === 'anatomy') {
+    const anatomy = StoredAnatomy.safeParse(raw);
+    return anatomy.success ? { anatomy: anatomy.data } : null;
+  }
+  if (row.kind === 'path') {
+    const path = StoredPath.safeParse(raw);
+    return path.success ? { path: path.data } : null;
+  }
   const lesson = StoredLesson.safeParse(raw);
   return lesson.success ? { lesson: lesson.data } : null;
 }
+type Stored = NonNullable<ReturnType<typeof readBody>>;
+const inside = (b: Stored) => (b.game ?? b.anatomy ?? b.path ?? b.lesson)!;
+export const asNote = (b: Stored) =>
+  b.game ? gameAsNote(b.game.spec) : b.anatomy ? anatomyAsNote(b.anatomy.spec) : b.path ? pathAsNote(b.path) : lessonAsNote(b.lesson!);
+/** Which way of learning each piece of a path is. */
+const WAY: Record<PieceKind, Method> = { lesson: 'text', anatomy: 'pieces', game: 'game' };
 const DAMAGED = 'This one cannot be opened any more. Delete it and make a new one.';
 
 function lessonAsNote(body: LessonBody): string {
@@ -69,10 +106,31 @@ function lessonAsNote(body: LessonBody): string {
 function gameAsNote(spec: GameSpec): string {
   const label = (id: string) => spec.nodes.find((n) => n.id === id)?.label ?? id;
   const links = spec.edges.map((e) => `- **${label(e.from)}** ${e.sign > 0 ? 'raises' : 'lowers'} **${label(e.to)}**. ${e.why}`);
-  return `${spec.premise}\n\n## What causes what\n\n${links.join('\n')}`;
+  return `${spec.premise}\n\n## What causes what\n\n${links.join('\n')}${spec.idea ? `\n\n## The one idea\n\n${spec.idea}` : ''}`;
 }
 
-export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey }: Deps) {
+const OWN_WORDS = '\n\n## In my own words\n\n';
+/** Puts an explanation in the note, in place of the one before it. Null when the student has rewritten that part by hand. */
+function withOwnWords(note: string, words: string, before?: string): string | null {
+  if (!note.includes(OWN_WORDS)) return `${note}${OWN_WORDS}${words}`;
+  const old = `${OWN_WORDS}${before}`;
+  return before && note.includes(old) ? note.replace(old, () => `${OWN_WORDS}${words}`) : null;
+}
+
+const KIND_WORD: Record<LearnKind, string> = { lesson: 'lesson', game: 'game', anatomy: 'breakdown', path: 'guided lesson' };
+/** Ids say what they are, so a note still knows after the lesson behind it is deleted. */
+const ID_PREFIX: Record<LearnKind, string> = { lesson: 'lsn', game: 'gam', anatomy: 'ana', path: 'pth' };
+const kindOfId = (id: string) => (Object.keys(ID_PREFIX) as LearnKind[]).find((k) => id.startsWith(`${ID_PREFIX[k]}_`));
+
+/** Notes are joined by title, so two of them must not share one. */
+function freeTitle(title: string, kind: LearnKind, taken: string[]): string {
+  const used = new Set(taken.map((t) => t.toLowerCase()));
+  let free = title;
+  for (let n = 1; used.has(free.toLowerCase()); n++) free = `${title} (${KIND_WORD[kind]}${n > 1 ? ` ${n}` : ''})`;
+  return free;
+}
+
+export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, tokenOwner }: Deps) {
   /** Runs one piece of AI work against the daily allowance, and gives the allowance back if it fails. */
   async function withAi<T>(c: Ctx, action: QuotaAction, work: (apiKey: string, db: AppDatabase, userId: string) => Promise<T>) {
     const auth = requireUser(c)!;
@@ -89,6 +147,8 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey }:
     } catch (err) {
       await refundQuota(db, auth.user.id, jobId);
       const known = err instanceof Error && !(err instanceof z.ZodError) && !(err instanceof SyntaxError);
+      if (known) console.warn('AI call failed:', err.message.slice(0, 300));
+      else console.warn('AI answer was unusable:', err instanceof z.ZodError ? err.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ').slice(0, 400) : String(err).slice(0, 200));
       return c.json({ error: known ? err.message : 'The AI sent back something unusable. Try again.' }, 502);
     }
   }
@@ -121,34 +181,121 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey }:
     return rows[0] ?? null;
   }
 
-  async function save(db: AppDatabase, userId: string, kind: 'lesson' | 'game', title: string, question: string, body: object) {
-    const row = { id: randomId('lsn'), userId, kind, title, question, bodyJson: JSON.stringify(body), createdAt: Date.now() };
-    await db.insert(lessons).values(row);
-    return { id: row.id, question, createdAt: row.createdAt };
+  /** The topics, and what was learned or written here before, that something new can be filed under and joined to. */
+  async function known(db: AppDatabase, userId: string): Promise<Known> {
+    const [topics, earlier] = await Promise.all([
+      db.select({ name: folders.name }).from(folders).where(eq(folders.userId, userId)).orderBy(desc(folders.updatedAt)).limit(40),
+      db.select({ title: notes.title }).from(notes).where(and(eq(notes.userId, userId), notInArray(notes.origin, ['vault', '']))).orderBy(desc(notes.createdAt), desc(notes.id)).limit(60),
+    ]);
+    return { topics: topics.map((t) => t.name), learned: [...new Set(earlier.map((l) => l.title))] };
   }
+
+  /** Saves something new and files it straight away as a note, in a group, joined to its neighbours. */
+  async function save(
+    db: AppDatabase,
+    userId: string,
+    made: { kind: LearnKind; title: string; question: string; body: object; sources: LessonSource[]; place: Place; learned: string[]; fromId?: string },
+  ) {
+    const { kind, question, body, sources, place } = made;
+    const id = randomId(ID_PREFIX[kind]);
+    const title = freeTitle(made.title, kind, await repo.noteTitles(db, userId));
+    const parent = made.fromId
+      ? (await db.select().from(lessons).where(and(eq(lessons.userId, userId), eq(lessons.id, made.fromId))).limit(1))[0]
+      : undefined;
+    const related = [...new Set([...(parent ? [parent.title] : []), ...place.related.map((n) => made.learned[n - 1])])].filter((t) => t && t !== title);
+
+    const home = parent?.kind === 'path' ? readBody(parent)?.path?.saved?.folderId : undefined;
+    const mine = await db.select().from(folders).where(eq(folders.userId, userId));
+    const wanted = place.topic.toLowerCase();
+    const folder =
+      mine.find((f) => f.id === home) ??
+      mine.find((f) => wanted && f.name.toLowerCase() === wanted) ??
+      (!wanted ? mine.find((f) => f.id === sources[0]?.folderId) : undefined) ??
+      (await repo.findOrCreateFolderByName(db, userId, place.topic || 'Learned', place.domain));
+    const note = await repo.upsertNote(db, userId, {
+      folderId: folder.id,
+      authorType: 'ai_summary',
+      origin: 'lesson',
+      title,
+      contentMd: asNote(readBody({ kind, bodyJson: JSON.stringify(body) })!),
+      contentHash: id,
+      links: [...sources.map((s) => s.title), ...related],
+    });
+    const filed: Saved | undefined = note ? { noteId: note.id, folderId: folder.id, folderName: folder.name, related } : undefined;
+    const row = { id, userId, kind, title, question, bodyJson: JSON.stringify({ ...body, saved: filed }), createdAt: Date.now() };
+    await db.insert(lessons).values(row);
+    if (parent?.kind === 'path' && kind !== 'path') {
+      // Written in place, because two pieces of one path can be finished at the same moment.
+      await db
+        .update(lessons)
+        .set({ bodyJson: sql`json_set(${lessons.bodyJson}, ${`$.made.${WAY[kind]}`}, ${id})` })
+        .where(and(eq(lessons.userId, userId), eq(lessons.id, parent.id)));
+    }
+    return { id, question, createdAt: row.createdAt, saved: filed };
+  }
+
+  const paths = registerPathRoutes(app, { requireUser, withAi, load, known, save, tokenOwner });
+  registerTodayRoutes(app, { requireUser, withAi, check });
 
   app.post('/api/lessons', async (c) => {
     if (!requireUser(c)) return c.json({ error: 'Unauthorized' }, 401);
     const ask = Ask.safeParse(await c.req.json().catch(() => null));
     if (!ask.success) return c.json({ error: 'Ask a question of 3 to 500 characters.' }, 400);
-    const { question, noteId } = ask.data;
+    const { question, noteId, fromId } = ask.data;
     return withAi(c, 'quiz_gen', async (apiKey, db, userId) => {
-      const body = await writeLesson(apiKey, question, await findPassages(db, userId, question, { noteId }));
-      return { lesson: { ...body, ...(await save(db, userId, 'lesson', body.title, question, body)) } };
+      const [passages, k] = [await findPassages(db, userId, question, { noteId }), await known(db, userId)];
+      const { body, place } = await writeLesson(apiKey, question, passages, k);
+      const about = await save(db, userId, { kind: 'lesson', title: body.title, question, body, sources: body.sources, place, learned: k.learned, fromId });
+      return { lesson: { ...body, ...about } };
     });
   });
 
-  app.post('/api/games', async (c) => {
-    if (!requireUser(c)) return c.json({ error: 'Unauthorized' }, 401);
-    const ask = Ask.safeParse(await c.req.json().catch(() => null));
-    if (!ask.success) return c.json({ error: 'Name a topic of 3 to 500 characters.' }, 400);
-    const { question, noteId } = ask.data;
-    return withAi(c, 'quiz_gen', async (apiKey, db, userId) => {
-      const passages = await findPassages(db, userId, question, { noteId, limit: 6 });
-      const spec = await writeGame(apiKey, question, passages);
-      const sources: LessonSource[] = passages.map(({ text: _text, ...s }) => s);
-      return { game: { spec, sources, ...(await save(db, userId, 'game', spec.title, question, { spec, sources })) } };
+  /** Games and breakdowns differ only in who writes them. */
+  for (const [path, kind, write] of [
+    ['/api/games', 'game', writeGame],
+    ['/api/anatomies', 'anatomy', writeAnatomy],
+  ] as const) {
+    app.post(path, async (c) => {
+      if (!requireUser(c)) return c.json({ error: 'Unauthorized' }, 401);
+      const ask = Ask.safeParse(await c.req.json().catch(() => null));
+      if (!ask.success) return c.json({ error: 'Name a topic of 3 to 500 characters.' }, 400);
+      const { question, noteId, fromId } = ask.data;
+      return withAi(c, 'quiz_gen', async (apiKey, db, userId) => {
+        const [passages, k] = [await findPassages(db, userId, question, { noteId, limit: 6 }), await known(db, userId)];
+        const { spec, place } = await write(apiKey, question, passages, k);
+        const sources: LessonSource[] = passages.filter((_, i) => place.used?.includes(i + 1) ?? true).map(({ text: _text, ...s }) => s);
+        const about = await save(db, userId, { kind, title: spec.title, question, body: { spec, sources }, sources, place, learned: k.learned, fromId });
+        return { [kind]: { spec, sources, ...about } };
+      });
     });
+  }
+
+  /** Everything made here, for the tool that copies it into the vault. */
+  app.get('/api/export/learned', async (c) => {
+    const owner = (await tokenOwner(c)) ?? requireUser(c)?.user;
+    if (!owner) return c.json({ error: 'Unauthorized' }, 401);
+    const PAGE = 90; // D1 takes at most 100 values in one query.
+    const offset = Math.max(0, Number(c.req.query('offset')) || 0);
+    const db = c.get('db');
+    const rows = await repo.listMadeHere(db, owner.id, PAGE, offset);
+    const ids = rows.filter((n) => n.origin === 'lesson').map((n) => n.contentHash ?? '');
+    const kinds = new Map(
+      ids.length > 0
+        ? (await db.select({ id: lessons.id, kind: lessons.kind }).from(lessons).where(and(eq(lessons.userId, owner.id), inArray(lessons.id, ids)))).map((l) => [l.id, l.kind])
+        : [],
+    );
+    const items: LearnedExport[] = rows.map((n) => ({
+      id: n.id,
+      kind: (kinds.get(n.contentHash ?? '') as LearnKind | undefined) ?? kindOfId(n.contentHash ?? '') ?? (n.origin === 'lesson' ? 'lesson' : 'note'),
+      title: n.title,
+      topic: n.topic,
+      domain: n.domain,
+      contentMd: n.contentMd,
+      links: n.links,
+      createdAt: n.createdAt,
+      updatedAt: n.updatedAt,
+    }));
+    return c.json({ items, next: rows.length === PAGE ? offset + PAGE : null });
   });
 
   app.get('/api/lessons', async (c) => {
@@ -161,7 +308,14 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey }:
       .where(eq(lessons.userId, auth.user.id))
       .orderBy(desc(lessons.createdAt))
       .limit(200);
-    return c.json({ lessons: rows });
+    const made = await c
+      .get('db')
+      .select({ made: sql<string | null>`json_extract(${lessons.bodyJson}, '$.made')` })
+      .from(lessons)
+      .where(and(eq(lessons.userId, auth.user.id), eq(lessons.kind, 'path')));
+    // Pieces of a path are opened from the path. They stand alone again if it is deleted.
+    const pieces = made.map((m) => m.made ?? '').join();
+    return c.json({ lessons: rows.filter((l) => l.kind === 'path' || !pieces.includes(`"${l.id}"`)) });
   });
 
   app.get('/api/lessons/:id', async (c) => {
@@ -170,13 +324,32 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey }:
     const about = { id: row.id, question: row.question, createdAt: row.createdAt };
     const body = readBody(row);
     if (!body) return c.json({ error: DAMAGED }, 410);
-    return c.json(body.game ? { game: { ...body.game, ...about } } : { lesson: { ...body.lesson, ...about } });
+    if (body.game) return c.json({ game: { ...body.game, ...about } });
+    if (body.anatomy) return c.json({ anatomy: { ...body.anatomy, ...about } });
+    if (body.path) return c.json({ path: await paths.toDTO(c.get('db'), row.userId, { ...body.path, ...about }) });
+    return c.json({ lesson: { ...body.lesson, ...about } });
   });
 
   app.delete('/api/lessons/:id', async (c) => {
     const row = await load(c);
     if (!row) return c.json({ error: 'Lesson not found' }, 404);
-    await c.get('db').delete(lessons).where(and(eq(lessons.userId, row.userId), eq(lessons.id, row.id)));
+    const db = c.get('db');
+    const videoId = readBody(row)?.path?.watched?.videoId;
+    await db.delete(lessons).where(and(eq(lessons.userId, row.userId), eq(lessons.id, row.id)));
+    if (videoId) {
+      // Its pictures go too, unless another lesson or a question still shows them.
+      const uses = (column: AnyColumn) => sql`instr(${column}, ${videoId}) > 0`;
+      await db
+        .delete(videoFrames)
+        .where(
+          and(
+            eq(videoFrames.userId, row.userId),
+            eq(videoFrames.videoId, videoId),
+            notExists(db.select({ x: sql`1` }).from(lessons).where(and(eq(lessons.userId, row.userId), uses(lessons.bodyJson)))),
+            notExists(db.select({ x: sql`1` }).from(cards).where(and(eq(cards.userId, row.userId), uses(cards.variantsJson)))),
+          ),
+        );
+    }
     return c.json({ ok: true });
   });
 
@@ -188,16 +361,31 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey }:
     const db = c.get('db');
     const body = readBody(row);
     if (!body) return c.json({ error: DAMAGED }, 410);
-    const note = await repo.upsertNote(db, row.userId, {
-      folderId: keep.data.folderId,
+    const { sources, saved: filed } = inside(body);
+    const folder = await repo.getFolder(db, row.userId, keep.data.folderId);
+    if (!folder) return c.json({ error: 'Topic not found' }, 404);
+    let note = filed ? await repo.getNote(db, row.userId, filed.noteId) : null;
+    if (note && note.folderId !== folder.id) {
+      await repo.moveNote(db, row.userId, note.id, folder.id);
+      note = { ...note, folderId: folder.id };
+    }
+    // Made before notes were saved by themselves, or the note was deleted since.
+    note ??= await repo.upsertNote(db, row.userId, {
+      folderId: folder.id,
       authorType: 'ai_summary',
       origin: 'lesson',
       title: row.title,
-      contentMd: body.game ? gameAsNote(body.game.spec) : lessonAsNote(body.lesson),
-      contentHash: `${row.id}-${keep.data.folderId}`,
-      links: (body.game ?? body.lesson).sources.map((s) => s.title),
+      contentMd: asNote(body),
+      contentHash: filed ? row.id : `${row.id}-${folder.id}`,
+      links: [...sources.map((s) => s.title), ...(filed?.related ?? [])],
     });
-    if (!note) return c.json({ error: 'Topic not found' }, 404);
+    if (note && (filed?.noteId !== note.id || filed.folderId !== folder.id)) {
+      const moved: Saved = { noteId: note.id, folderId: folder.id, folderName: folder.name, related: filed?.related ?? [] };
+      await db
+        .update(lessons)
+        .set({ bodyJson: JSON.stringify({ ...inside(body), saved: moved }) })
+        .where(and(eq(lessons.userId, row.userId), eq(lessons.id, row.id)));
+    }
     const fronts = new Set(
       (await repo.listCards(db, row.userId, { folderId: keep.data.folderId, limit: 1000 })).map((card) => card.frontMd),
     );
@@ -229,6 +417,18 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey }:
       expectedKeyPoints: body.keyPoints,
       userAnswer: given.data.answer,
     });
+    const db = c.get('db');
+    const better = grade.score >= 60 && grade.score >= (body.best?.score ?? 0);
+    const note = body.saved && better ? await repo.getNote(db, row.userId, body.saved.noteId) : null;
+    const words = sanitizeMarkdown(given.data.answer);
+    const contentMd = note && withOwnWords(note.contentMd, words, body.best?.words);
+    if (note && contentMd) {
+      await db
+        .update(lessons)
+        .set({ bodyJson: JSON.stringify({ ...body, best: { score: grade.score, words } }) })
+        .where(and(eq(lessons.userId, row.userId), eq(lessons.id, row.id)));
+      await repo.upsertNote(db, row.userId, { id: note.id, folderId: note.folderId, authorType: note.authorType, title: note.title, contentMd });
+    }
     return c.json({ grade });
   });
 

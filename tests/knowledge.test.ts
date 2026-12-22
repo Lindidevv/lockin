@@ -79,7 +79,7 @@ describe('notes from other places', () => {
     const { data: f } = await me('POST', '/api/folders', { name: 'Maths', domain: 'cs' });
     const own = await me('POST', `/api/folders/${f.folder.id}/notes`, { title: 'Mine', contentMd: 'x' });
     const file = await me('POST', `/api/folders/${f.folder.id}/notes`, { title: 'File', contentMd: 'x', origin: 'file' });
-    expect(own.data.note).toMatchObject({ authorType: 'user', origin: '' });
+    expect(own.data.note).toMatchObject({ authorType: 'user', origin: 'hand' });
     expect(file.data.note).toMatchObject({ authorType: 'user', origin: 'file' });
     expect((await me('POST', `/api/folders/${f.folder.id}/notes`, { title: 'x', contentMd: 'x', origin: 'made-up' })).status).toBe(400);
   });

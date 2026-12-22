@@ -14,6 +14,16 @@
 - Scrolling the landing page and home drives the camera through scenes (`cortex/useSceneScroll.ts`). Each scene shows something real: a topic, the notes, the reviews ahead.
 - Exact numbers always live in the topic list. The list is the accessible version and works without WebGL.
 
+## Learning is something you do
+
+- A breakdown is a machine (`src/client/anatomy/`): each piece is drawn as what it does, such as a gate, a store or an engine. You look inside it, run it, take a piece out, then rebuild it from memory.
+- The figure is drawn with the `--anatomy-*` variables in `realm.css`: plum solids, one amber accent for the piece in question. Nothing in it is decoration: a moving part means that piece is working.
+- A game asks for a prediction before every move, and always says why, for the net effect the player saw.
+- The tutor recommends, the student decides. Every way to learn stays available, with the reason for its rank in one line.
+- A guided lesson is one page with steps. Pieces are built in the background and appear when ready, so there is always something to start on.
+- Revision never asks the same kind of question twice in a row when it can help it. Recognising is for warming up; anything missed comes back to be explained in your own words.
+- Everything made is filed in a topic and joined to what it came from without being asked. "Only what I learned here" hides the rest of the brain, not just the list.
+
 ## Rules
 
 - It renders continuously only on the landing page, home and the knowledge page. Everywhere else it settles to a still behind a scrim.

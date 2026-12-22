@@ -48,7 +48,7 @@ export interface FolderWithHealth {
 }
 
 export type NoteAuthor = 'user' | 'ai_verified' | 'ai_summary';
-export const NOTE_ORIGINS = ['', 'chatgpt', 'claude', 'gemini', 'video', 'other', 'file', 'lesson', 'vault'] as const;
+export const NOTE_ORIGINS = ['', 'hand', 'chatgpt', 'claude', 'gemini', 'video', 'other', 'file', 'lesson', 'vault'] as const;
 export type NoteOrigin = (typeof NOTE_ORIGINS)[number];
 
 export interface NoteDTO {
@@ -103,6 +103,8 @@ export interface CardDTO {
   fsrsState: number;
   retrievability: number; // 0..100
   lastReviewAt: number | null;
+  /** Other ways to ask it, as stored. Only lists carry it. */
+  variantsJson?: string;
 }
 
 export interface QuizQuestion {

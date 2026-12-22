@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import type { FolderWithHealth } from '../../shared/types';
 import { GradeView } from '../components/GradeView';
+import { MarkdownView } from '../components/MarkdownView';
 import { rankTopics } from '../cortex/model';
 import { useCortex } from '../cortex/stage';
 import { api, ApiError, type RecallGrade } from '../lib/api';
@@ -22,6 +23,7 @@ export function ExplainPage() {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ grade: RecallGrade; missed: { id: string; frontMd: string; backMd: string }[]; checked: number } | null>(null);
+  const [first, setFirst] = useState<number | null>(null);
   const boxRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -43,6 +45,7 @@ export function ExplainPage() {
   useEffect(() => {
     setStarted(false);
     setResult(null);
+    setFirst(null);
     setAnswer('');
     setLeft(BLURT_SECONDS);
   }, [blurt]);
@@ -54,8 +57,8 @@ export function ExplainPage() {
     return () => window.clearInterval(timer);
   }, [running]);
   useEffect(() => {
-    if (started) boxRef.current?.focus();
-  }, [started]);
+    if (started && !result) boxRef.current?.focus();
+  }, [started, result]);
 
   async function check() {
     if (!answer.trim() || checking) return;
@@ -70,6 +73,14 @@ export function ExplainPage() {
     } finally {
       setChecking(false);
     }
+  }
+
+  function again() {
+    if (result) setFirst((f) => f ?? result.grade.score);
+    setResult(null);
+    setAnswer('');
+    setLeft(BLURT_SECONDS);
+    setStarted(true);
   }
 
   const name = topics?.find((t) => t.id === topic)?.name ?? 'this topic';
@@ -97,7 +108,11 @@ export function ExplainPage() {
           <>
             <label className="explain-topic">
               Topic
-              <select value={topic} disabled={!topics || checking || (blurt && started)} onChange={(e) => setTopic(e.target.value)}>
+              <select value={topic} disabled={!topics || checking || (blurt && started)} onChange={(e) => {
+                  setTopic(e.target.value);
+                  setFirst(null);
+                }}
+              >
                 {(topics ?? []).map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
@@ -137,18 +152,15 @@ export function ExplainPage() {
 
       {result && (
         <>
-          <GradeView grade={result.grade} />
+          <h2 className="sr-only">How it went</h2>
+          <GradeView grade={result.grade} before={first} />
           {result.missed.length > 0 && (
             <section className="lesson-part">
-              <h2>Cards your explanation did not touch</h2>
+              <h2>Close the gaps before you try again</h2>
+              <p>Your explanation never touched these. Answer each one in your head, then look. Your mark moves its next review.</p>
               <ul className="explain-missed">
                 {result.missed.map((m) => (
-                  <li key={m.id}>
-                    <details>
-                      <summary>{m.frontMd}</summary>
-                      <p>{m.backMd}</p>
-                    </details>
-                  </li>
+                  <Gap key={m.id} card={m} />
                 ))}
               </ul>
             </section>
@@ -157,23 +169,67 @@ export function ExplainPage() {
             Checked against {result.checked} {result.checked === 1 ? 'card' : 'cards'} from {name}, your weakest first.
           </p>
           <div className="ask-actions">
-            <Link to={`/app/drill?folderId=${topic}`} className="btn-lime">
+            <button type="button" className="btn-lime" onClick={again}>
+              {blurt ? 'Empty it again, from memory' : 'Explain it again, from memory'}
+            </button>
+            <Link to={`/app/drill?folderId=${topic}`} className="btn-ghost">
               Recall this topic
             </Link>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => {
-                setResult(null);
-                setAnswer('');
-                setLeft(BLURT_SECONDS);
-              }}
-            >
-              Go again
-            </button>
           </div>
         </>
       )}
     </div>
+  );
+}
+
+/** One card that was missed: a question first, the answer second, then an honest mark. */
+function Gap({ card }: { card: { id: string; frontMd: string; backMd: string } }) {
+  const [open, setOpen] = useState(false);
+  const [marked, setMarked] = useState<'knew' | 'forgot' | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  async function mark(as: 'knew' | 'forgot') {
+    setMarked(as);
+    setFailed(false);
+    try {
+      await api.submitReview({ cardId: card.id, rating: as === 'knew' ? 3 : 1 });
+    } catch {
+      setMarked(null);
+      setFailed(true);
+    }
+  }
+
+  return (
+    <li>
+      <div className="gap-front">
+        <MarkdownView content={card.frontMd} />
+      </div>
+      {!open ? (
+        <button type="button" className="btn-ghost" onClick={() => setOpen(true)}>
+          Show the answer
+        </button>
+      ) : (
+        <>
+          <MarkdownView content={card.backMd} />
+          {marked ? (
+            <p role="status">{marked === 'knew' ? 'Good. You knew it but did not say it.' : 'It comes back soon.'}</p>
+          ) : (
+            <div className="ask-actions">
+              <button type="button" className="btn-ghost" onClick={() => void mark('knew')}>
+                I knew it
+              </button>
+              <button type="button" className="btn-ghost" onClick={() => void mark('forgot')}>
+                I had forgotten
+              </button>
+            </div>
+          )}
+          {failed && (
+            <p role="alert" className="mind-error">
+              That was not saved. Try again.
+            </p>
+          )}
+        </>
+      )}
+    </li>
   );
 }

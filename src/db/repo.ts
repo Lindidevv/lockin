@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lte, notInArray } from 'drizzle-orm';
 import {
   cards,
   folders,
@@ -10,7 +10,7 @@ import {
   users,
 } from '../db/schema';
 import type { DomainId } from '../shared/brand';
-import { buildGraph, extractLinks, type KnowledgeGraph } from '../shared/graph';
+import { buildGraph, extractLinks, mentions, type KnowledgeGraph } from '../shared/graph';
 import { NOTE_ORIGINS } from '../shared/types';
 import type {
   CardDTO,
@@ -66,6 +66,9 @@ function watchState(s: typeof sources.$inferSelect): Pick<SourceDTO, 'status' | 
     ? { status: 'failed', errorMessage: 'This stopped before it finished. Add the video again.' }
     : { status: s.status as SourceDTO['status'], errorMessage: s.errorMessage };
 }
+
+/** Notes you typed, pasted or took from a video join by themselves to notes they name. Others already know their links. */
+const joinsByName = (origin: string) => !['', 'vault', 'lesson'].includes(origin);
 
 /**
  * Every function in this repository requires `userId` and filters strictly by `userId`.
@@ -196,7 +199,7 @@ export const repo = {
     const [userFolders, rows] = await Promise.all([
       db.select().from(folders).where(eq(folders.userId, userId)),
       db
-        .select({ id: notes.id, title: notes.title, folderId: notes.folderId, linksJson: notes.linksJson })
+        .select({ id: notes.id, title: notes.title, folderId: notes.folderId, linksJson: notes.linksJson, origin: notes.origin })
         .from(notes)
         .where(eq(notes.userId, userId))
         .orderBy(asc(notes.createdAt), asc(notes.id)),
@@ -210,8 +213,36 @@ export const repo = {
         folderName: byId.get(n.folderId)?.name ?? '',
         domain: (byId.get(n.folderId)?.domain ?? 'other') as DomainId,
         links: safeJsonParse<string[]>(n.linksJson, []),
+        learned: n.origin === 'lesson',
       })),
     );
+  },
+
+  /**
+   * Everything written or learned here, newest change first. Imported pages stay out: they came from the vault.
+   * An empty origin is a starter note or one from before origins were kept, which may be an import too.
+   */
+  async listMadeHere(db: AppDatabase, userId: string, limit: number, offset: number) {
+    const rows = await db
+      .select({ note: notes, topic: folders.name, domain: folders.domain })
+      .from(notes)
+      .innerJoin(folders, eq(folders.id, notes.folderId))
+      .where(and(eq(notes.userId, userId), notInArray(notes.origin, ['vault', ''])))
+      .orderBy(desc(notes.updatedAt), asc(notes.id))
+      .limit(limit)
+      .offset(offset);
+    return rows.map(({ note, topic, domain }) => ({ ...note, topic, domain, links: safeJsonParse<string[]>(note.linksJson, []) }));
+  },
+
+  async noteTitles(db: AppDatabase, userId: string): Promise<string[]> {
+    return (await db.select({ title: notes.title }).from(notes).where(eq(notes.userId, userId))).map((n) => n.title);
+  },
+
+  async moveNote(db: AppDatabase, userId: string, noteId: string, folderId: string): Promise<void> {
+    await db
+      .update(notes)
+      .set({ folderId, updatedAt: Date.now() })
+      .where(and(eq(notes.userId, userId), eq(notes.id, noteId)));
   },
 
   async upsertNote(
@@ -236,7 +267,6 @@ export const repo = {
     if (!folder) return null;
 
     const hash = input.contentHash ?? (await sha256Hex(`${input.title}\n${input.contentMd}`));
-    const linksJson = JSON.stringify([...new Set([...(input.links ?? []), ...extractLinks(input.contentMd)])]);
     const touchFolder = () =>
       db
         .update(folders)
@@ -250,6 +280,7 @@ export const repo = {
         .where(and(eq(notes.userId, userId), eq(notes.id, input.id)))
         .limit(1);
       if (!existing) return null;
+      const named = joinsByName(existing.origin) ? mentions(input.contentMd, await this.noteTitles(db, userId), input.title) : [];
       // Links that came with an import are not in the text, so an edit adds to them.
       const kept = safeJsonParse<string[]>(existing.linksJson, []);
       const typed = new Set(extractLinks(existing.contentMd));
@@ -260,7 +291,7 @@ export const repo = {
         // An edit keeps the mark of the import it came from, so the same page is not imported again.
         contentHash: input.contentHash ?? existing.contentHash,
         linksJson: JSON.stringify([
-          ...new Set([...kept.filter((l) => !typed.has(l)), ...(input.links ?? []), ...extractLinks(input.contentMd)]),
+          ...new Set([...kept.filter((l) => !typed.has(l)), ...(input.links ?? []), ...named, ...extractLinks(input.contentMd)]),
         ]),
         // A fresh import starts over as untouched. See findUntouchedVaultNote.
         createdAt: input.contentHash ? nowMs : existing.createdAt,
@@ -277,6 +308,8 @@ export const repo = {
       if (dup) return dup;
     }
 
+    const named = joinsByName(input.origin ?? '') ? mentions(input.contentMd, await this.noteTitles(db, userId), input.title) : [];
+    const linksJson = JSON.stringify([...new Set([...(input.links ?? []), ...named, ...extractLinks(input.contentMd)])]);
     const row = {
       id: randomId('nte'),
       userId,
@@ -369,11 +402,12 @@ export const repo = {
   async listCards(
     db: AppDatabase,
     userId: string,
-    opts?: { folderId?: string; status?: CardDTO['status'][]; dueOnly?: boolean; limit?: number },
+    opts?: { folderId?: string; noteId?: string; status?: CardDTO['status'][]; dueOnly?: boolean; limit?: number },
     nowMs = Date.now(),
   ): Promise<CardDTO[]> {
     const conditions = [eq(cards.userId, userId)];
     if (opts?.folderId) conditions.push(eq(cards.folderId, opts.folderId));
+    if (opts?.noteId) conditions.push(eq(cards.noteId, opts.noteId));
     if (opts?.status && opts.status.length > 0) conditions.push(inArray(cards.status, opts.status));
     if (opts?.dueOnly) conditions.push(lte(cards.dueAt, nowMs));
 
@@ -416,6 +450,7 @@ export const repo = {
         fsrsState: c.fsrsState,
         retrievability: computeRetrievabilityPct(c, nowMs),
         lastReviewAt: c.lastReviewAt,
+        variantsJson: c.variantsJson,
       };
     });
   },
@@ -490,6 +525,9 @@ export const repo = {
       backMd: string;
       rubric?: string[];
       status?: 'pending_approval' | 'active';
+      /** The learned note this tests, and other ways to ask it. */
+      noteId?: string;
+      variantsJson?: string;
     },
     nowMs = Date.now(),
   ): Promise<CardDTO | null> {
@@ -504,6 +542,8 @@ export const repo = {
       folderId: input.folderId,
       sourceId: input.sourceId ?? null,
       sourceTimestampSec: input.sourceTimestampSec ?? null,
+      noteId: input.noteId ?? null,
+      variantsJson: input.variantsJson ?? '',
       cardType: input.cardType ?? 'recall',
       frontMd: input.frontMd.trim(),
       backMd: input.backMd.trim(),
@@ -592,6 +632,8 @@ export const repo = {
         frontMd: patch.frontMd.trim(),
         backMd: patch.backMd.trim(),
         rubricJson: JSON.stringify(patch.rubric),
+        // Written from the old wording, so they are written again.
+        variantsJson: '',
         status: nextStatus,
         dueAt: patch.resetLeech ? nowMs : current.dueAt,
         updatedAt: nowMs,
