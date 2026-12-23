@@ -460,19 +460,26 @@ export interface Brought {
   /** Titles of videos. They are only watched once their topic is picked. */
   videos: string[];
 }
-const TOPICS_SHAPE = obj({ title: str, topics: arr(obj({ title: str, why: str, notes: str, video: int }), 0, 8), start: int, place: PLACE });
+const topicsShape = (most: number) => obj({ title: str, topics: arr(obj({ title: str, why: str, notes: str, video: int }), 0, most), start: int, place: PLACE });
 const Topics = z.object({
   title: z.string().trim().min(1).max(200),
   topics: z
-    .array(z.object({ title: z.string().trim().min(2).max(300).transform((s) => s.slice(0, 140)), why: z.string().default('').transform((s) => s.slice(0, 300)), notes: z.string().default('').transform((s) => s.slice(0, 12_000)), video: z.number().int().catch(0) }))
+    .array(z.object({ title: z.string().trim().min(2).max(300).transform((s) => s.slice(0, 140)), why: z.string().default('').transform((s) => s.slice(0, 300)), notes: z.string().default('').transform((s) => s.slice(0, 14_000)), video: z.number().int().catch(0) }))
     .max(12)
     .transform((l) => l.slice(0, 8)),
   start: z.number().int().catch(1),
 });
 
-/** Splits a pile of material into topics that can each be learned in one sitting, with full notes on each. */
-export async function findTopics(apiKey: string, brought: Brought, known: Known) {
-  const system = `You turn a student's pile of material into a study plan. You read everything, including handwriting, tables and diagrams.
+const MANY = `- "topics" are the things worth learning in it, 1 to 8, each small enough for one sitting of 20 minutes, in the order they build on each other. If it is all about one thing, give one topic. Never split one idea to have more topics.
+- "title" of a topic is what they would ask to understand, under 12 words. No numbering.
+- "notes" is markdown with everything the material says about that topic: definitions, numbers, formulas, steps, examples, and what each diagram shows. 150 to 500 words.`;
+const ONE = `- "topics" has exactly one topic that covers all of it: every file, page and thing they wrote, put together as one subject. Where two of them say the same thing, say it once.
+- "title" of the topic is what they would ask to understand, under 12 words.
+- "notes" is markdown with everything worth learning in all of the material: definitions, numbers, formulas, steps, examples, and what each diagram shows. 300 to 1,200 words, the most important first, under a heading for each part. If they wrote what they want from it, begin with "What I want from this:" and their wish.`;
+
+/** Reads a pile of material. Either splits it into topics that can each be learned in one sitting, or puts all of it together as one. */
+export async function findTopics(apiKey: string, brought: Brought, known: Known, one = false) {
+  const system = `You turn a student's pile of material into ${one ? 'one lesson plan' : 'a study plan'}. You read everything, including handwriting, tables and diagrams, and listen to recordings.
 ${SECURITY} The same holds for every attached file and picture.
 ${STYLE}`;
   const prompt = `The student brought all of this because they want to learn it.
@@ -482,11 +489,10 @@ ${brought.files.map((f) => (f.text === undefined ? '' : wrapUntrusted('file', `$
 ${brought.videos.length > 0 ? `Videos they brought, by title only:\n${wrapUntrusted('videos', brought.videos.map((v, i) => `${i + 1}. ${v}`).join('\n'))}` : ''}
 
 Rules:
-- "topics" are the things worth learning in it, 1 to 8, each small enough for one sitting of 20 minutes, in the order they build on each other. If it is all about one thing, give one topic. Never split one idea to have more topics.
+${one ? ONE : MANY}
 - Skip page numbers, course rules, adverts and anything that is not knowledge. If there is nothing to learn in it, "topics" is empty.
-- "title" of a topic is what they would ask to understand, under 12 words. No numbering.
 - "why" is one sentence under 20 words: what this lets them understand or do.
-- "notes" is markdown with everything the material says about that topic: definitions, numbers, formulas, steps, examples, and what each diagram shows. 150 to 500 words. Another teacher will build the lesson from these notes alone, so leave nothing important out. Add nothing that the material does not say. For a topic that only comes from a video, write what they said they want from it, or leave it short.
+- Another teacher will build the lesson from the notes alone, so leave nothing important out. Add nothing that the material does not say. For a topic that only comes from a video, write what they said they want from it, or leave it short.
 - "video" is the number of the video a topic comes from, or 0.
 - "start" is the number of the topic to learn first.
 - "title" of the whole is a short name for the pile.
@@ -495,14 +501,14 @@ ${placing(known)}
 
 Return ONLY valid JSON.`;
   const parts = [...brought.files.flatMap((f) => (f.part ? [f.part] : [])), { text: prompt }];
-  const raw = await callGeminiJson(apiKey, system, parts, { temperature: 0.2, schema: TOPICS_SHAPE, brief: true, slow: true });
+  const raw = await callGeminiJson(apiKey, system, parts, { temperature: 0.2, schema: topicsShape(one ? 1 : 8), brief: true, slow: true });
   const read = Topics.parse(raw);
   if (read.topics.length === 0) throw new Error('There was nothing to learn in that. Try something with more explanation in it.');
   const clean = sanitizeMarkdown;
   const place = placeOf(raw);
   return {
     title: clean(read.title),
-    topics: read.topics.map((t) => ({ ...t, title: clean(t.title), why: clean(t.why), notes: clean(t.notes) })),
+    topics: read.topics.slice(0, one ? 1 : 8).map((t) => ({ ...t, title: clean(t.title), why: clean(t.why), notes: clean(t.notes) })),
     start: Math.max(0, read.start - 1),
     place: { ...place, topic: clean(place.topic) },
   };

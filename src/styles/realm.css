@@ -722,8 +722,8 @@ body::before {
 .recommended p { margin: 4px 0 0; font-size: 15px; text-wrap: pretty; }
 .watch-own { display: grid; gap: 8px; margin-top: 32px; }
 .watch-own label { font-size: 15px; color: var(--ink-muted); }
-.watch-own div { display: flex; flex-wrap: wrap; gap: 10px; }
-.watch-own input { flex: 1 1 260px; min-height: 48px; padding: 0 16px; border: 1px solid var(--border-ink); border-radius: var(--radius-md); background: var(--paper); font-size: 16px; }
+.watch-own div, .ask-link > div { display: flex; flex-wrap: wrap; gap: 10px; }
+.watch-own input, .ask-link input { flex: 1 1 260px; min-height: 48px; padding: 0 16px; border: 1px solid var(--border-ink); border-radius: var(--radius-md); background: var(--paper); font-size: 16px; }
 
 /* Mixed questions */
 .today-page { padding-top: 12px; }
@@ -796,6 +796,7 @@ body::before {
 .ask-box:has(textarea:focus-visible) { outline: 2px solid var(--lime); outline-offset: 2px; }
 .ask-box textarea:focus-visible { outline: none; }
 .ask[data-over='true'] .ask-box { border-color: var(--lime); background: var(--paper-elevated); }
+.ask-link { display: grid; gap: 8px; }
 .ask-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0 12px 12px; list-style: none; }
 .ask-files li { display: flex; align-items: center; max-width: 100%; padding-left: 14px; border-radius: var(--radius-md); background: var(--sand-deep); font-size: 14px; }
 .ask-files li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

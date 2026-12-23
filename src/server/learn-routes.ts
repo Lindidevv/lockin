@@ -197,6 +197,13 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
     return { topics: topics.map((t) => t.name), learned: [...new Set(earlier.map((l) => l.title))] };
   }
 
+  /** The notes a piece is built from. Inside a guided lesson: what the student brought, and what its video said. */
+  async function aboutNotes(db: AppDatabase, userId: string, noteId?: string, fromId?: string): Promise<string[]> {
+    const parent = fromId ? (await db.select().from(lessons).where(and(eq(lessons.userId, userId), eq(lessons.id, fromId))).limit(1))[0] : undefined;
+    const path = parent && readBody(parent)?.path;
+    return [...new Set([path?.noteId, noteId, path?.watched && path.saved?.noteId].filter((id): id is string => Boolean(id)))];
+  }
+
   /** Saves something new and files it straight away as a note, in a group, joined to its neighbours. */
   async function save(
     db: AppDatabase,
@@ -253,7 +260,7 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
     if (!ask.success) return c.json({ error: 'Ask a question of 3 to 500 characters.' }, 400);
     const { question, noteId, fromId } = ask.data;
     return withAi(c, 'quiz_gen', async (apiKey, db, userId) => {
-      const [passages, k] = await Promise.all([findPassages(db, userId, question, { noteId }), known(db, userId)]);
+      const [passages, k] = await Promise.all([aboutNotes(db, userId, noteId, fromId).then((about) => findPassages(db, userId, question, { about })), known(db, userId)]);
       const { body, place } = await writeLesson(apiKey, question, passages, k);
       const about = await save(db, userId, { kind: 'lesson', title: body.title, question, body, sources: body.sources, place, learned: k.learned, fromId, aboutNoteId: noteId });
       return { lesson: { ...body, ...about } };
@@ -271,7 +278,7 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
       if (!ask.success) return c.json({ error: 'Name a topic of 3 to 500 characters.' }, 400);
       const { question, noteId, fromId } = ask.data;
       return withAi(c, 'quiz_gen', async (apiKey, db, userId) => {
-        const [passages, k] = await Promise.all([findPassages(db, userId, question, { noteId, limit: 6 }), known(db, userId)]);
+        const [passages, k] = await Promise.all([aboutNotes(db, userId, noteId, fromId).then((about) => findPassages(db, userId, question, { about, limit: 6 })), known(db, userId)]);
         const { spec, place } = await write(apiKey, question, passages, k);
         const sources: LessonSource[] = passages.filter((_, i) => place.used?.includes(i + 1) ?? true).map(({ text: _text, ...s }) => s);
         const about = await save(db, userId, { kind, title: spec.title, question, body: { spec, sources }, sources, place, learned: k.learned, fromId, aboutNoteId: noteId });

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { repo } from '../db/repo';
 import { lessons, videoFrames } from '../db/schema';
 import type { LearnKind, LessonSource, PathDTO, Place, Saved } from '../shared/learn';
+import { BRING_LINKS } from '../shared/bring';
 import { AdviceSchema, guessAdvice, inOrder, METHODS, pathAsNote, PathVideoSchema, type Advice, type PathBody } from '../shared/path';
 import { isRested, readVariants, toItems, type Picked } from '../shared/today';
 import type { SafeUser } from '../shared/types';
@@ -27,9 +28,15 @@ export interface PathDeps {
   ) => Promise<{ id: string; question: string; createdAt: number; saved?: Saved }>;
 }
 
-const Ask = z.object({ question: z.string().trim().min(3).max(500), noteId: z.string().max(100).optional() });
-const NewPath = Ask.extend({ methods: z.array(z.enum(METHODS)).min(1).max(METHODS.length), advice: AdviceSchema });
 const VideoId = z.string().regex(/^[\w-]{11}$/);
+const Ask = z.object({ question: z.string().trim().min(3).max(500), noteId: z.string().max(100).optional() });
+const NewPath = Ask.extend({
+  methods: z.array(z.enum(METHODS)).min(1).max(METHODS.length),
+  advice: AdviceSchema,
+  /** Other videos the student brought. */
+  more: z.array(VideoId).max(BRING_LINKS).default([]),
+  unread: z.array(z.string().max(500)).max(30).default([]),
+});
 const Frame = z.union([
   // A JPEG always starts with these bytes. 400 KB of them is far more than one frame needs.
   z.object({ jpeg: z.string().min(100).max(540_000).regex(/^\/9j\/[A-Za-z0-9+/]+=*$/) }),
@@ -107,7 +114,7 @@ export function registerPathRoutes(app: LearnApp, { requireUser, tokenOwner, wit
     const mine = (advice: Advice): Advice =>
       videoId ? { ...advice, videoId, title: advice.by === 'rules' ? question.slice(0, 140) : advice.title, best: [...new Set<Advice['best'][number]>(['video', ...advice.best])] } : advice;
     const res = await withAi(c, 'note_verify', async (apiKey, db, userId) => {
-      const [passages, k] = await Promise.all([findPassages(db, userId, question, { noteId: ask.data.noteId, limit: 6 }), known(db, userId)]);
+      const [passages, k] = await Promise.all([findPassages(db, userId, question, { about: ask.data.noteId ? [ask.data.noteId] : [], limit: 6 }), known(db, userId)]);
       return { advice: mine(await adviseMethods(apiKey, question, passages, k)) };
     });
     // Choosing how to learn must never stop someone from learning.
@@ -119,12 +126,13 @@ export function registerPathRoutes(app: LearnApp, { requireUser, tokenOwner, wit
     if (!auth) return c.json({ error: 'Unauthorized' }, 401);
     const given = NewPath.safeParse(await c.req.json().catch(() => null));
     if (!given.success) return c.json({ error: 'Pick at least one way to learn it.' }, 400);
-    const { advice, methods, noteId } = given.data;
+    const { advice, methods, noteId, more, unread } = given.data;
     const db = c.get('db');
     const { videoId } = advice;
     const typed = videoId ? given.data.question.replace(LINK, '').trim() : given.data.question;
     const question = typed.length >= 3 ? typed : advice.title;
-    const own = videoId ? await videoTitle(videoId) : null;
+    const brought = [...new Set([...(videoId ? [videoId] : []), ...more])];
+    const titles = await Promise.all(brought.map(videoTitle));
     const chosen = inOrder(methods, advice.order, Boolean(videoId));
     const body: PathBody & { sources: LessonSource[] } = {
       title: advice.title,
@@ -134,7 +142,8 @@ export function registerPathRoutes(app: LearnApp, { requireUser, tokenOwner, wit
       noteId,
       videoId,
       searchBlocked: false,
-      videos: videoId ? [{ videoId, title: own?.title ?? advice.title, channel: own?.channel ?? '', length: '', why: 'The one you brought.' }] : [],
+      videos: brought.map((id, i) => ({ videoId: id, title: titles[i]?.title ?? (id === videoId ? advice.title : 'A video'), channel: titles[i]?.channel ?? '', length: '', why: brought.length > 1 ? 'You brought this one.' : 'The one you brought.' })),
+      unread,
       made: {},
       sources: [],
     };
@@ -222,7 +231,9 @@ export function registerPathRoutes(app: LearnApp, { requireUser, tokenOwner, wit
     return withAi(c, 'quiz_gen', async (apiKey, db, userId) => {
       const ids = Object.values(path.made).filter((id) => id !== 'done');
       const pieces = ids.length > 0 ? await db.select().from(lessons).where(and(eq(lessons.userId, userId), inArray(lessons.id, ids))) : [];
+      const brought = path.noteId ? await repo.getNote(db, userId, path.noteId) : null;
       const taught = [
+        ...(brought ? [brought.contentMd.slice(0, 14_000)] : []),
         ...pieces.map((p) => readBody(p)).filter((b) => b !== null).map(asNote),
         ...(path.watched ? [`${path.watched.summary}\n${path.watched.moments.map((m) => `- ${m.label}: ${m.concept}`).join('\n')}`] : []),
       ].join('\n\n');

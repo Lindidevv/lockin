@@ -152,6 +152,7 @@ export function PathLesson({ start, piece }: { start: PathDTO; piece: (found: Pi
     <>
       <h1>{path.title}</h1>
       <p className="lesson-lede">{path.why}</p>
+      {path.unread.length > 0 && <p className="ask-note">Not everything you brought was read. {path.unread.join(' ')}</p>}
       {parts.length > 1 && parts.some((p) => p.state === 'waiting' || p.state === 'making') && <MakingAll label="Making your lesson." parts={parts} />}
       {methods.length > 1 && (
         <nav aria-label="Steps of this lesson">

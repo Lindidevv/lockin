@@ -15,8 +15,8 @@ const COMMON = new Set(
     'dhe per nga qe eshte jane si cka pse kur ku nje me te ne se').split(' '),
 );
 const PASSAGE = 1500;
-/** The note the lesson is about is read almost whole. */
-const MAIN_PASSAGE = 6000;
+/** The notes the lesson is about are read almost whole. */
+const MAIN_PASSAGE = 14_000;
 
 /** Letters without their marks, so "për" and "per" count as the same common word. */
 const plain = (word: string) => word.normalize('NFD').replace(/\p{M}/gu, '');
@@ -58,8 +58,8 @@ export async function findPassages(
   db: AppDatabase,
   userId: string,
   question: string,
-  /** `noteId` is the note the person was reading when they asked. It always comes first. */
-  opts: { noteId?: string; limit?: number } = {},
+  /** `about` are the notes the question was asked from. They always come first. */
+  opts: { about?: string[]; limit?: number } = {},
 ): Promise<Passage[]> {
   const limit = opts.limit ?? 8;
   const terms = searchTerms(question);
@@ -77,10 +77,8 @@ export async function findPassages(
     // Half as good as the best match is still on topic. One stray word is not.
     picked = found.filter((n) => n.score > 0 && n.score >= top / 2);
   }
-  if (opts.noteId) {
-    const { noteId } = opts;
-    picked = [{ id: noteId, score: 0 }, ...picked.filter((n) => n.id !== noteId)];
-  }
+  const { about = [] } = opts;
+  picked = [...about.map((id) => ({ id, score: 0 })), ...picked.filter((n) => !about.includes(n.id))];
   if (picked.length === 0) return [];
 
   const ids = picked.slice(0, limit - 2).map((n) => n.id);
@@ -105,5 +103,5 @@ export async function findPassages(
     .where(and(eq(notes.userId, userId), inArray(notes.id, ids)));
   return rows
     .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))
-    .map(({ contentMd, ...r }) => ({ ...r, text: bestPassage(withoutFrontmatter(contentMd), terms, r.id === opts.noteId ? MAIN_PASSAGE : PASSAGE) }));
+    .map(({ contentMd, ...r }) => ({ ...r, text: bestPassage(withoutFrontmatter(contentMd), terms, about.includes(r.id) ? MAIN_PASSAGE : PASSAGE) }));
 }

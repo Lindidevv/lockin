@@ -216,8 +216,10 @@ export const api = {
   // Guided lessons
   adviseMethods: (payload: { question: string; noteId?: string }) =>
     timed('advise', req<{ advice: Advice }>('/api/learn/advise', { method: 'POST', body: JSON.stringify(payload) })),
-  bring: (text: string, files: File[]) => {
+  /** `one` puts everything together as one topic. Otherwise it is split into topics to pick from. */
+  bring: (text: string, files: File[], one = false) => {
     const form = new FormData();
+    if (one) form.append('as', 'one');
     form.append('text', text);
     for (const f of files) form.append('files', f);
     return timed('bring', req<{ plan: StudyPlan }>('/api/learn/bring', { method: 'POST', body: form }));
@@ -226,7 +228,7 @@ export const api = {
   deletePlan: (id: string) => req<{ ok: boolean }>(`/api/plans/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Speech, written down. */
   hear: (audio: Blob) => timed('speech', req<{ text: string }>('/api/speech', { method: 'POST', body: audio, headers: { 'Content-Type': audio.type } })),
-  createPath: (payload: { question: string; noteId?: string; methods: Method[]; advice: Advice }) =>
+  createPath: (payload: { question: string; noteId?: string; methods: Method[]; advice: Advice; more?: string[]; unread?: string[] }) =>
     req<{ path: PathDTO }>('/api/paths', { method: 'POST', body: JSON.stringify(payload) }),
   findVideos: (id: string) => timed('videos', req<{ path: PathDTO }>(`/api/paths/${encodeURIComponent(id)}/videos`, { method: 'POST' })),
   watchVideo: (id: string, videoId: string, title?: string) =>

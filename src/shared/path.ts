@@ -54,6 +54,8 @@ export const PathSchema = z.object({
   /** True when YouTube would not answer the site, so the PC helper is asked to search instead. */
   searchBlocked: z.boolean().default(false),
   videos: z.array(PathVideoSchema).default([]),
+  /** What was brought for it but not read, or not to its end. */
+  unread: z.array(z.string()).default([]).catch([]),
   watched: z.object({ videoId: z.string(), summary: z.string().default(''), moments: z.array(MomentSchema) }).optional().catch(undefined),
   /** The lesson, breakdown and game made for this path, and "done" once its recall cards exist. */
   made: z.record(z.string()).default({}),

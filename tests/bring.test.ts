@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { pageText } from '../src/server/bring-routes';
-import { needsReading, readableType } from '../src/shared/bring';
+import { needsReading, pageText, readableType } from '../src/shared/bring';
 import { startApi } from './helpers/api';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -29,8 +28,9 @@ async function start() {
   const me = await api.signUp('ana');
   const login = await api.request('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'ana@lockin.test', password: 'Password123!' }) });
   const Cookie = (login.headers.get('set-cookie') ?? '').split(';')[0];
-  const bring = async (text: string, files: File[] = []) => {
+  const bring = async (text: string, files: File[] = [], as = '') => {
     const form = new FormData();
+    form.append('as', as);
     form.append('text', text);
     for (const f of files) form.append('files', f);
     const res = await api.request('/api/learn/bring', { method: 'POST', headers: { Cookie }, body: form });
@@ -53,6 +53,37 @@ describe('bringing material', () => {
     expect(prompt.text).toContain('Meiosis makes four cells.');
     const note = (await me('GET', `/api/notes/${data.plan.topics[0].noteId}`)).data.note;
     expect(note.contentMd).toContain('Everything about How cells divide');
+  });
+
+  it('puts text, files and videos into one lesson, and builds every part from all of it', async () => {
+    const { asked } = world();
+    const { me, bring } = await start();
+    const { plan } = (await bring('I only care about mitosis https://youtu.be/NI9wYuVIYcA https://youtu.be/AAAAAAAAAAA', [pdf()], 'one')).data;
+    expect(asked[0].contents[0].parts.at(-1).text).toContain('exactly one topic');
+    expect(plan.topics).toHaveLength(1);
+    const [topic] = plan.topics;
+    expect(topic).toMatchObject({ video: 'NI9wYuVIYcA', more: ['AAAAAAAAAAA'] });
+    expect((await me('GET', '/api/plans')).data.plans).toEqual([]);
+
+    const question = `${topic.title} https://youtu.be/${topic.video}`;
+    const { advice } = (await me('POST', '/api/learn/advise', { question, noteId: topic.noteId })).data;
+    const methods = ['text', 'video', 'pieces', 'game', 'recall'];
+    const { path } = (await me('POST', '/api/paths', { question, noteId: topic.noteId, methods, advice, more: topic.more, unread: ['One page was left out.'] })).data;
+    expect(path.methods[0]).toBe('video');
+    expect(path.methods.at(-1)).toBe('recall');
+    expect(path.methods).toHaveLength(5);
+    expect(path.videos.map((v: any) => v.videoId)).toEqual(['NI9wYuVIYcA', 'AAAAAAAAAAA']);
+    expect(path.unread).toEqual(['One page was left out.']);
+
+    vi.unstubAllGlobals();
+    const watching = world({ title: 'Mitosis', channelName: '', summaryMd: 'The film shows a spindle.', aiReferenceMd: '#', keyMoments: [], formulasOrCode: [], suggestedCards: [] });
+    const watched = (await me('POST', `/api/paths/${path.id}/watch`, { videoId: 'NI9wYuVIYcA' })).data.path;
+    expect(watching.asked).toHaveLength(1);
+    // What the page asks for once the video was watched: its own note. The brought file must not be lost.
+    await me('POST', '/api/games', { question: path.question, fromId: path.id, noteId: watched.saved.noteId });
+    const { text } = watching.asked[1].contents[0].parts[0];
+    expect(text).toContain('Everything about How cells divide.');
+    expect(text).toContain('The film shows a spindle.');
   });
 
   it('keeps the plan and marks a topic once a lesson is built from it', async () => {
@@ -116,7 +147,7 @@ describe('what needs reading first', () => {
     expect(readableType({ name: 'a.docx', type: '' })).toBeNull();
   });
   it('keeps the words of a page and drops the rest', () => {
-    expect(pageText('<title>A &amp; B</title><nav>Menu</nav><p>One</p><p>Two</p>')).toMatchObject({ title: 'A & B' });
-    expect(pageText('<nav>Menu</nav><p>One</p><p>Two</p>').text).toBe('One\nTwo');
+    expect(pageText('<title>A &amp; B</title><nav>Menu</nav><p>One</p><p>Two</p>', 100)).toMatchObject({ title: 'A & B' });
+    expect(pageText('<nav>Menu</nav><p>One</p><p>Two</p>', 100).text).toBe('One\nTwo');
   });
 });

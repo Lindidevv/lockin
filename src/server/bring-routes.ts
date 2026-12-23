@@ -2,7 +2,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { repo } from '../db/repo';
 import { folders, lessons, plans } from '../db/schema';
-import { BRING_FILES, BRING_LINKS, BRING_TEXT, linksIn, readableType, TopicSchema, type PlanTopic, type StudyPlan } from '../shared/bring';
+import { BRING_FILES, BRING_LINKS, BRING_PICTURES, BRING_TEXT, linksIn, pageText, readableType, TopicSchema, type PlanTopic, type StudyPlan } from '../shared/bring';
 import { PLAN_LIMITS } from '../shared/brand';
 import { randomId } from './crypto';
 import { callGeminiJson, deleteGeminiFile, extractYouTubeVideoId, uploadToGeminiFileApi } from './gemini';
@@ -24,13 +24,6 @@ function base64(bytes: Uint8Array): string {
   let out = '';
   for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(out);
-}
-
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ', '#39': "'" };
-export function pageText(html: string): { title: string; text: string } {
-  const clean = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/&(amp|lt|gt|quot|nbsp|#39);/g, (_, e: string) => ENTITIES[e]).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
-  const body = html.replace(/<(script|style|nav|header|footer|aside|form|svg|noscript)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ');
-  return { title: clean(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '').slice(0, 200), text: clean(body.replace(/<\/(p|div|li|h\d|tr|section|br)>|<br\s*\/?>/gi, '\n')).slice(0, PAGE_TEXT) };
 }
 
 /** Only names on the public web. Addresses of machines are refused. */
@@ -69,7 +62,7 @@ async function readPage(link: string): Promise<{ title: string; text: string } |
         html += decoder.decode(value, { stream: true });
       }
       void reader.cancel().catch(() => {});
-      const page = pageText(html);
+      const page = pageText(html, PAGE_TEXT);
       return page.text.length > 200 ? page : null;
     }
     return null;
@@ -100,11 +93,13 @@ export function registerBringRoutes(app: LearnApp, { requireUser, withAi, known 
     if (Number(c.req.header('content-length') ?? 0) > limit + 1_000_000) return tooBig();
     const form = await c.req.formData().catch(() => null);
     const text = String(form?.get('text') ?? '').trim();
+    // Everything in one lesson, or split into topics to pick from.
+    const one = form?.get('as') === 'one';
     const files = (form?.getAll('files') ?? []).filter((f): f is File => typeof f !== 'string');
     if (text.length > BRING_TEXT) return c.json({ error: `That is more than ${BRING_TEXT.toLocaleString('en-GB')} characters. Bring it as a file.` }, 413);
-    if (files.length > BRING_FILES) return c.json({ error: `Bring up to ${BRING_FILES} files at once.` }, 400);
+    if (files.length > BRING_FILES + BRING_PICTURES) return c.json({ error: `Bring up to ${BRING_FILES} files at once.` }, 400);
     const odd = files.find((f) => !readableType(f));
-    if (odd) return c.json({ error: `"${odd.name}" cannot be read. Use PDFs, pictures or text files.` }, 415);
+    if (odd) return c.json({ error: `"${odd.name}" cannot be read. Save it as a PDF, then add that.` }, 415);
     if (files.reduce((sum, f) => sum + f.size, 0) > limit) return tooBig();
     if (!text && files.length === 0) return c.json({ error: 'Add something to learn from first.' }, 400);
 
@@ -115,7 +110,10 @@ export function registerBringRoutes(app: LearnApp, { requireUser, withAi, known 
         const links = all.slice(0, BRING_LINKS);
         const cut: string[] = [];
         const videos = links.flatMap((l) => extractYouTubeVideoId(l) ?? []);
-        const inline = files.reduce((sum, f) => sum + f.size, 0) <= INLINE_BYTES;
+        // The small ones go inside the question, which is quicker. The rest are sent ahead of it.
+        const inline = new Set<File>();
+        let room = INLINE_BYTES;
+        for (const f of [...files].sort((a, b) => a.size - b.size)) if ((room -= f.size) >= 0) inline.add(f);
         const [pages, titles, parts, k] = await Promise.all([
           Promise.all(links.filter((l) => !extractYouTubeVideoId(l)).map(async (link) => ({ link, page: await readPage(link) }))),
           Promise.all(videos.map(async (id) => (await videoTitle(id))?.title ?? 'A video')),
@@ -128,7 +126,7 @@ export function registerBringRoutes(app: LearnApp, { requireUser, withAi, known 
                 return { name: file.name, text: whole.slice(0, FILE_TEXT) };
               }
               const bytes = new Uint8Array(await file.arrayBuffer());
-              if (inline) return { name: file.name, part: { inlineData: { mimeType, data: base64(bytes) } } };
+              if (inline.has(file)) return { name: file.name, part: { inlineData: { mimeType, data: base64(bytes) } } };
               const up = await uploadToGeminiFileApi(apiKey, bytes, mimeType, 'study material');
               sent.push(up.name);
               return { name: file.name, part: { fileData: { fileUri: up.uri, mimeType } } };
@@ -148,7 +146,7 @@ export function registerBringRoutes(app: LearnApp, { requireUser, withAi, known 
         const read = pages.flatMap(({ page }) => (page && page !== 'pdf' ? page : []));
         const said = all.reduce((rest, l) => rest.replace(l, ''), text).trim();
         if (said.length < 3 && files.length === 0 && read.length === 0 && videos.length === 0) throw new Error(pages.some((p) => p.page === 'pdf') ? 'That link is a PDF. Download it and add it here as a file.' : 'Those links could not be opened. Copy the text and paste it here instead.');
-        const found = await findTopics(apiKey, { text: said, files: parts, pages: read, videos: titles }, k);
+        const found = await findTopics(apiKey, { text: said, files: parts, pages: read, videos: titles }, k, one);
 
         const mine = await db.select().from(folders).where(eq(folders.userId, userId));
         const wanted = found.place.topic.toLowerCase();
@@ -160,7 +158,7 @@ export function registerBringRoutes(app: LearnApp, { requireUser, withAi, known 
           for (let n = 1; taken.has(title.toLowerCase()); n++) title = `${t.title} (notes${n > 1 ? ` ${n}` : ''})`;
           taken.add(title.toLowerCase());
           const note = await repo.upsertNote(db, userId, { folderId: folder.id, authorType: 'ai_summary', origin: 'file', title, contentMd: t.notes });
-          if (note) topics.push({ title: t.title, why: t.why, noteId: note.id, video: videos[t.video - 1] });
+          if (note) topics.push({ title: t.title, why: t.why, noteId: note.id, ...(one ? { video: videos[0], more: videos.slice(1) } : { video: videos[t.video - 1] }) });
         }
         const plan = { id: randomId('pln'), userId, title: found.title, topicsJson: JSON.stringify(topics), createdAt: Date.now() };
         if (topics.length > 1) await db.insert(plans).values(plan);
