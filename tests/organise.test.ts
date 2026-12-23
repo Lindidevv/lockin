@@ -106,6 +106,10 @@ describe('topics and categories that organise themselves', () => {
     expect((await ana('PUT', `/api/notes/${theirs.saved.noteId}/move`, { folderId: mine.saved.folderId })).status).toBe(404);
   });
 
+  it('asks somebody who is not logged in to log in', async () => {
+    expect((await startApi({ GOOGLE_API_KEY: 'k' }).request('/api/tidy', { method: 'POST' })).status).toBe(401);
+  });
+
   it('suggests a tidy-up and changes nothing until it is accepted', async () => {
     const me = await start();
     const loose = await learn(me, { topic: '', category: '' }, 'Loose lesson');

@@ -152,7 +152,8 @@ function freeTitle(title: string, kind: LearnKind, taken: string[]): string {
 export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, tokenOwner }: Deps) {
   /** Runs one piece of AI work against the daily allowance, and gives the allowance back if it fails. */
   async function withAi<T>(c: Ctx, action: QuotaAction, work: (apiKey: string, db: AppDatabase, userId: string) => Promise<T>) {
-    const auth = requireUser(c)!;
+    const auth = requireUser(c);
+    if (!auth) return c.json({ error: 'Unauthorized' }, 401);
     const db = c.get('db');
     const { apiKey, usingByok, byokError } = await resolveGeminiKey(c.env, auth.rawUser);
     if (!apiKey) return c.json({ error: byokError ?? 'This needs a Gemini key. Add yours in Settings.' }, 400);
