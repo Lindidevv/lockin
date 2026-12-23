@@ -1,6 +1,14 @@
+<p align="center">
+  <img src="docs/images/hero-banner.jpg" alt="LOCKIN — Step inside your memory. AI Learning & Spaced-Repetition OS" width="100%" />
+</p>
+
 # LOCKIN — Consumer AI Learning & Memory OS
 
-A drill-first, multi-domain learning and spaced-repetition web application built for **Cloudflare Workers + D1 + Gemini 2.5 Flash**.
+A drill-first, multi-domain learning and spaced-repetition web application built for **Cloudflare Workers + D1 + Gemini**.
+
+<p align="center">
+  <img src="docs/images/workspace-showcase.jpg" alt="LOCKIN desktop 3D cortex dashboard and iPhone active recall PWA" width="100%" />
+</p>
 
 ## Architecture
 
@@ -11,7 +19,15 @@ A drill-first, multi-domain learning and spaced-repetition web application built
 - **Multimodal AI:** Gemini 2.5 Flash native YouTube URL watching + uploaded clip File API analysis + global `video_cache` + AI-verified reference notes + rubric-graded recall/interview/hackathon quizzes
 - **Security:** PBKDF2-SHA256 salted passwords, HTTP-only hashed session cookies, AES-256-GCM BYOK Gemini key encryption, Cloudflare Turnstile signup guard, transactional quota ledger (reserve → commit/refund, 1-concurrent-job lock)
 
+<p align="center">
+  <img src="docs/images/cortex-knowledge-fsrs.jpg" alt="Cortex 3D Knowledge Graph with Obsidian sync and FSRS-5 Memory Radar forgetting curve" width="100%" />
+</p>
+
 ## Learning methods
+
+<p align="center">
+  <img src="docs/images/learning-pipeline.jpg" alt="Bring anything into LOCKIN Engine (Gemini Multimodal + FSRS-5) to generate a Guided Lesson, Visual Breakdown, System Game, and Spaced Recall" width="100%" />
+</p>
 
 - **Bring anything** (`/app/learn`): drop in Word, PowerPoint, Excel, PDF, OpenDocument, e-book, RTF, notebook, code, audio and video files, photos, links and text together. **Make one lesson from all of it** has Gemini watch the video and builds a lesson, a breakdown, a game and questions from everything at once. **Split it into topics** lists what it finds instead: you pick one to start with and the rest wait as a study plan. Office files are opened in the browser (`src/client/lib/documents.ts`), because Gemini only sees the layout of PDFs. Files are read once and not kept; a note is written for each topic.
 - **Guided lessons** (`/app/learn`): say what you want to understand, or paste a YouTube link. The tutor ranks five ways to learn that topic (watch, take apart, read, play, get tested) with a reason for each. You pick one or more and it builds them into one lesson, in the order that suits the topic. The parts are made at the same time, with a percentage and the time left.
