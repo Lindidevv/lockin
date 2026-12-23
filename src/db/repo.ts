@@ -10,6 +10,7 @@ import {
   users,
 } from '../db/schema';
 import type { DomainId } from '../shared/brand';
+import { CATCH_ALL, categoryOf, nameKey } from '../shared/naming';
 import { buildGraph, extractLinks, mentions, type KnowledgeGraph } from '../shared/graph';
 import { NOTE_ORIGINS } from '../shared/types';
 import type {
@@ -67,6 +68,11 @@ function watchState(s: typeof sources.$inferSelect): Pick<SourceDTO, 'status' | 
     : { status: s.status as SourceDTO['status'], errorMessage: s.errorMessage };
 }
 
+/** A category in the spelling already in use. */
+function spelled(mine: (typeof folders.$inferSelect)[], category = ''): string {
+  return mine.map(categoryOf).find((c) => nameKey(category) && nameKey(c) === nameKey(category)) ?? category.trim();
+}
+
 /** Notes you typed, pasted or took from a video join by themselves to notes they name. Others already know their links. */
 const joinsByName = (origin: string) => !['', 'vault', 'lesson'].includes(origin);
 
@@ -106,6 +112,7 @@ export const repo = {
         parentId: f.parentId,
         name: f.name,
         domain: (f.domain as DomainId) || 'other',
+        category: categoryOf(f),
         description: f.description,
         examAt: f.examAt,
         lastReviewedAt: f.lastReviewedAt,
@@ -135,7 +142,7 @@ export const repo = {
   async createFolder(
     db: AppDatabase,
     userId: string,
-    input: { name: string; domain: DomainId; description?: string; parentId?: string | null },
+    input: { name: string; domain: DomainId; category?: string; description?: string; parentId?: string | null },
     nowMs = Date.now(),
   ) {
     const id = randomId('fld');
@@ -145,6 +152,7 @@ export const repo = {
       parentId: input.parentId ?? null,
       name: input.name.trim(),
       domain: input.domain,
+      category: (input.category ?? '').trim(),
       description: (input.description ?? '').trim(),
       lastReviewedAt: null,
       createdAt: nowMs,
@@ -169,6 +177,21 @@ export const repo = {
       .limit(1);
     if (existing[0]) return existing[0];
     return this.createFolder(db, userId, { name, domain, description }, nowMs);
+  },
+
+  /** The topic something belongs in. Reuses one that means the same, and never renames or regroups it. */
+  async topicFor(db: AppDatabase, userId: string, place: { topic: string; category?: string; domain: DomainId }) {
+    const mine = await db.select().from(folders).where(eq(folders.userId, userId)).orderBy(asc(folders.createdAt));
+    const name = place.topic.trim() || CATCH_ALL;
+    const same = mine.find((f) => f.name.toLowerCase() === name.toLowerCase()) ?? mine.find((f) => nameKey(name) && nameKey(f.name) === nameKey(name));
+    return same ?? this.createFolder(db, userId, { name, domain: place.domain, category: place.topic.trim() ? spelled(mine, place.category) : '' });
+  },
+
+  async setCategory(db: AppDatabase, userId: string, folderId: string, category: string): Promise<string | null> {
+    const others = (await db.select().from(folders).where(eq(folders.userId, userId)).orderBy(asc(folders.createdAt))).filter((f) => f.id !== folderId);
+    const as = spelled(others, category);
+    const changed = await db.update(folders).set({ category: as }).where(and(eq(folders.userId, userId), eq(folders.id, folderId))).returning({ id: folders.id });
+    return changed.length > 0 ? as : null;
   },
 
   async deleteFolder(db: AppDatabase, userId: string, folderId: string): Promise<boolean> {
@@ -239,11 +262,13 @@ export const repo = {
     return (await db.select({ title: notes.title }).from(notes).where(eq(notes.userId, userId))).map((n) => n.title);
   },
 
-  async moveNote(db: AppDatabase, userId: string, noteId: string, folderId: string): Promise<void> {
+  /** Moves notes with the cards made from them. */
+  async moveNotes(db: AppDatabase, userId: string, noteIds: string[], folderId: string): Promise<void> {
     await db
       .update(notes)
       .set({ folderId, updatedAt: Date.now() })
-      .where(and(eq(notes.userId, userId), eq(notes.id, noteId)));
+      .where(and(eq(notes.userId, userId), inArray(notes.id, noteIds)));
+    await db.update(cards).set({ folderId }).where(and(eq(cards.userId, userId), inArray(cards.noteId, noteIds)));
   },
 
   async upsertNote(
@@ -732,6 +757,8 @@ export const repo = {
       missed?: string[];
       submission?: string;
       durationMs?: number;
+      /** The answer was picked from options, not said. */
+      recognised?: boolean;
     },
     nowMs = Date.now(),
   ) {
@@ -749,7 +776,7 @@ export const repo = {
         return { cardId: card.id, nextDueAt: card.dueAt, scheduledDays: card.scheduledDays, stability: card.stability, isLeech: card.status === 'leech', retrievabilityAfter: computeRetrievabilityPct(card, nowMs) };
     }
 
-    const next = scheduleCardReview(card, input.rating, nowMs);
+    const next = scheduleCardReview(card, input.rating, nowMs, input.recognised);
     const nextStatus = next.isLeech ? 'leech' : 'active';
 
     // All or nothing, so an answer that has to be sent again is never half saved.

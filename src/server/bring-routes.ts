@@ -1,7 +1,7 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { repo } from '../db/repo';
-import { folders, lessons, plans } from '../db/schema';
+import { lessons, plans } from '../db/schema';
 import { BRING_FILES, BRING_LINKS, BRING_PICTURES, BRING_TEXT, linksIn, pageText, readableType, TopicSchema, type PlanTopic, type StudyPlan } from '../shared/bring';
 import { PLAN_LIMITS } from '../shared/brand';
 import { randomId } from './crypto';
@@ -148,9 +148,7 @@ export function registerBringRoutes(app: LearnApp, { requireUser, withAi, known 
         if (said.length < 3 && files.length === 0 && read.length === 0 && videos.length === 0) throw new Error(pages.some((p) => p.page === 'pdf') ? 'That link is a PDF. Download it and add it here as a file.' : 'Those links could not be opened. Copy the text and paste it here instead.');
         const found = await findTopics(apiKey, { text: said, files: parts, pages: read, videos: titles }, k, one);
 
-        const mine = await db.select().from(folders).where(eq(folders.userId, userId));
-        const wanted = found.place.topic.toLowerCase();
-        const folder = mine.find((f) => wanted && f.name.toLowerCase() === wanted) ?? (await repo.findOrCreateFolderByName(db, userId, found.place.topic || 'Learned', found.place.domain));
+        const folder = await repo.topicFor(db, userId, found.place);
         const taken = new Set((await repo.noteTitles(db, userId)).map((t) => t.toLowerCase()));
         const topics: PlanTopic[] = [];
         for (const t of found.topics) {

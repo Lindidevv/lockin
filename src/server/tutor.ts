@@ -7,7 +7,7 @@ import { toVariants, type Variants } from '../shared/today';
 import { LessonSchema, PlaceSchema, ProposedCards, type LessonBody, type Place } from '../shared/learn';
 import { SAMPLE_ANATOMY } from '../shared/sample-anatomy';
 import { SAMPLE_GAME } from '../shared/sample-game';
-import { callGeminiJson, sanitizeMarkdown, wrapUntrusted } from './gemini';
+import { callGeminiJson, sanitizeMarkdown, WORTH, wrapUntrusted } from './gemini';
 import type { Passage } from './search';
 
 const SECURITY =
@@ -25,16 +25,21 @@ const obj = (properties: Record<string, object>) => ({ type: 'object', propertie
 /** What the student already has, so something new lands in the right group and joins the right neighbours. */
 export interface Known {
   topics: string[];
+  categories: string[];
   learned: string[];
 }
-const PLACE = obj({ topic: str, domain: pick(DOMAIN_IDS), related: arr(int, 0, 6), used: arr(int, 0, 8) });
+const PLACE = obj({ topic: str, category: str, domain: pick(DOMAIN_IDS), related: arr(int, 0, 6), used: arr(int, 0, 8) });
+const CATEGORY = 'the broad field above the topic, 1 to 3 words, such as "Computer science" or "Life sciences". Reuse one of theirs word for word when the topic sits inside it. When none truly fits, name a new one broad enough for ten more topics. Never the same as the topic';
 function placing(known: Known): string {
   const list = (names: string[]) => (names.length > 0 ? wrapUntrusted('names', names.map((n, i) => `${i + 1}. ${n}`).join('\n')) : 'None yet.');
   return `"place" files this among what the student already knows.
 - "topic": the subject area it belongs to, 1 to 4 words, such as "Networking" or "Human biology". Reuse one of their topics word for word when it truly fits. Never use the title.
+- "category": ${CATEGORY}.
 - "domain": cs is computer science, ai, tech, trading, economy, or other.
 - "related": numbers of earlier things that share a cause, a part or a principle with this. Empty if none truly do.
 - "used": numbers of the student's own notes above whose content you really drew on. A note that only shares a word with the subject does not count. Empty is a fine answer.
+Their categories:
+${list(known.categories)}
 Their topics:
 ${list(known.topics)}
 Learned earlier:
@@ -73,7 +78,7 @@ const LESSON_SHAPE = obj({
   analogy: str,
   explainPrompt: str,
   keyPoints: arr(str, 3, 6),
-  cards: arr(obj({ frontMd: str, backMd: str }), 3, 6),
+  cards: arr(obj({ frontMd: str, backMd: str }), 2, 6),
   missing: str,
   place: PLACE,
 });
@@ -93,7 +98,7 @@ Rules:
 - When you add something the notes do not cover, leave "cites" empty for that part and name the gap in "missing".
 - "guess" is asked BEFORE any teaching. It must be answerable by reasoning, and a wrong guess must be interesting.
 - Each "why" makes the student explain a cause. Never ask for a definition.
-- Cards test one idea each and never yes or no.
+- Cards test one idea each and never yes or no. ${WORTH}
 - "whyAnswer" answers "why" in one or two sentences. The student sees it only after trying.
 
 ${placing(known)}
@@ -108,9 +113,9 @@ Return ONLY valid JSON:
   "keyPoints": ["What a complete explanation must contain, 3 to 6 items"],
   "cards": [ { "frontMd": "...", "backMd": "..." } ],
   "missing": "What the notes did not cover, or an empty string",
-  "place": { "topic": "...", "domain": "other", "related": [], "used": [] }
+  "place": { "topic": "...", "category": "...", "domain": "other", "related": [], "used": [] }
 }
-Use 2 to 4 parts and 3 to 6 cards.`;
+Use 2 to 4 parts and 2 to 6 cards.`;
   let raw: unknown;
   const lesson = await askTwice(
     async (parts) => (raw = await callGeminiJson(apiKey, system, parts, { temperature: 0.4, schema: LESSON_SHAPE, brief: true })),
@@ -177,7 +182,7 @@ ${FACTS_RULE}
 ${placing(known)}
 
 Return ONLY valid JSON in exactly this shape. This example is about another subject:
-${JSON.stringify({ facts: ['...'], ...SAMPLE_ANATOMY, place: { topic: 'Learning', domain: 'other', related: [], used: [] } })}`;
+${JSON.stringify({ facts: ['...'], ...SAMPLE_ANATOMY, place: { topic: 'Learning', category: 'Psychology', domain: 'other', related: [], used: [] } })}`;
   let raw: unknown;
   const Drawable = AnatomySchema.superRefine((spec, ctx) => {
     for (const message of checkAnatomy(spec)) ctx.addIssue({ code: 'custom', message });
@@ -242,7 +247,7 @@ ${FACTS_RULE} The mechanism the subject is known for must be a lever or a link b
 ${placing(known)}
 
 Return ONLY valid JSON in exactly this shape. This example is about another subject:
-${JSON.stringify({ facts: ['...'], ...SAMPLE_GAME, place: { topic: 'Web servers', domain: 'cs', related: [], used: [] } })}`;
+${JSON.stringify({ facts: ['...'], ...SAMPLE_GAME, place: { topic: 'Web servers', category: 'Computer science', domain: 'cs', related: [], used: [] } })}`;
 
   let problems: string[] = [];
   let last: unknown;
@@ -288,7 +293,7 @@ export async function writeCards(apiKey: string, title: string, text: string) {
   const system = `You write recall cards that test one idea each.
 ${SECURITY}
 ${STYLE}`;
-  const prompt = `Write 3 to 8 cards from this note. Ask for causes, contrasts and uses. Never ask yes or no, and never ask about the note itself.
+  const prompt = `Write 1 to 8 cards from this note. Ask for causes, contrasts and uses. Never ask yes or no, and never ask about the note itself. ${WORTH}
 ${wrapUntrusted('note', `${title}\n\n${text.slice(0, 30_000)}`)}
 
 Return ONLY valid JSON: { "cards": [ { "frontMd": "...", "backMd": "..." } ] }`;
@@ -296,7 +301,7 @@ Return ONLY valid JSON: { "cards": [ { "frontMd": "...", "backMd": "..." } ] }`;
   return cards.map((c) => ({ frontMd: sanitizeMarkdown(c.frontMd), backMd: sanitizeMarkdown(c.backMd) }));
 }
 
-const PLACE_ONLY = obj({ topic: str, domain: pick(DOMAIN_IDS), related: arr(int, 0, 6) });
+const PLACE_ONLY = obj({ topic: str, category: str, domain: pick(DOMAIN_IDS), related: arr(int, 0, 6) });
 const WAYS = ['text', 'video', 'pieces', 'game', 'recall'];
 const ADVICE_SHAPE = obj({
   title: str,
@@ -344,6 +349,7 @@ Return ONLY valid JSON.`;
     title: clean(advice.title),
     methods: advice.methods.map((m) => ({ ...m, why: clean(m.why) })),
     topic: clean(place.topic),
+    category: clean(place.category),
     domain: place.domain,
     related: [...new Set(place.related.map((n) => known.learned[n - 1]).filter(Boolean))].slice(0, 6),
   };
@@ -417,7 +423,7 @@ ${taught ? wrapUntrusted('taught', taught.slice(0, 24_000)) : 'Nothing was writt
 ${moments.length > 0 ? `\nMoments of the video they watched:\n${wrapUntrusted('moments', moments.map((m, i) => `${i + 1}. ${m.label}: ${m.visual || m.concept}`).join('\n'))}` : ''}
 
 For each:
-- "front": asks for a cause, a contrast or a use. Never yes or no, never a bare definition.
+- "front": asks for a cause, a contrast or a use. Never yes or no, never a bare definition. ${WORTH}
 - "back": the full answer in 1 to 3 sentences.
 - "points": what a right answer must mention.
 ${moments.length > 0 ? '- "moment": the number of the moment whose picture shows this idea, or 0. At least two questions must be about an idea one of these pictures shows: choose the moments first, a diagram or an animation before plain text, and write those questions to fit them. Never use a moment twice.' : '- "moment": 0.'}
@@ -510,6 +516,62 @@ Return ONLY valid JSON.`;
     title: clean(read.title),
     topics: read.topics.slice(0, one ? 1 : 8).map((t) => ({ ...t, title: clean(t.title), why: clean(t.why), notes: clean(t.notes) })),
     start: Math.max(0, read.start - 1),
-    place: { ...place, topic: clean(place.topic) },
+    place: { ...place, topic: clean(place.topic), category: clean(place.category) },
   };
+}
+
+const Tidy = z.object({
+  topics: z.array(z.object({ n: z.number().int(), category: z.string().trim().min(1).max(40) })).catch([]),
+  notes: z.array(z.object({ n: z.number().int(), topic: z.string().trim().min(1).max(60), category: z.string().trim().max(40) })).catch([]),
+});
+
+/** Proposes a category for topics without one, and a topic for lessons that were never filed. */
+export async function suggestTidy(apiKey: string, has: { bare: string[]; loose: string[]; topics: string[]; categories: string[] }) {
+  const list = (names: string[]) => (names.length > 0 ? wrapUntrusted('names', names.map((n, i) => `${i + 1}. ${n}`).join('\n')) : 'None.');
+  const prompt = `Sort a student's library so that everything is easy to find again.
+Topics without a category:
+${list(has.bare)}
+Lessons without a topic:
+${list(has.loose)}
+Topics they have: ${list(has.topics)}
+Categories they have: ${list(has.categories)}
+
+- "topics": every topic without a category, by its number, with one. "category" is ${CATEGORY}. Use as few categories as possible.
+- "notes": every lesson without a topic, by its number. "topic" is a subject area of 1 to 4 words, one of theirs word for word when it truly fits. Give its category too.
+Return ONLY valid JSON.`;
+  const raw = await callGeminiJson(apiKey, `You organise a library of knowledge.\n${SECURITY}\n${STYLE}`, [{ text: prompt }], {
+    temperature: 0.1,
+    brief: true,
+    schema: obj({ topics: arr(obj({ n: int, category: str }), 0, 40), notes: arr(obj({ n: int, topic: str, category: str }), 0, 40) }),
+  });
+  const found = Tidy.parse(raw);
+  const clean = sanitizeMarkdown;
+  return {
+    topics: found.topics.map((t) => ({ ...t, category: clean(t.category) })),
+    notes: found.notes.map((t) => ({ ...t, topic: clean(t.topic), category: clean(t.category) })),
+  };
+}
+
+const Answered = z.object({ answer: z.string().trim().min(1).max(6000), card: z.object({ front: z.string().max(2000), back: z.string().max(4000) }).catch({ front: '', back: '' }) });
+
+/** Answers a question about something being learned, as a tutor sitting beside the student would. */
+export async function answerAsk(apiKey: string, on: { title: string; taught: string; before: { question: string; answer: string }[]; question: string }) {
+  const system = `You are a patient expert tutor sitting beside a student who is in the middle of a lesson.
+${SECURITY}
+${STYLE}`;
+  const prompt = `The lesson is "${on.title}". What it teaches:
+${wrapUntrusted('lesson', on.taught.slice(0, 12_000))}
+${on.before.length > 0 ? `The talk so far:\n${wrapUntrusted('talk', on.before.map((t) => `Student: ${t.question}\nTutor: ${t.answer}`).join('\n\n').slice(-8000))}` : ''}
+The student now says:
+${wrapUntrusted('student', on.question)}
+
+- "answer": markdown, 30 to 150 words. Answer exactly what they asked in the first sentence, then the reason. Use one concrete example when it helps. If they are still confused, explain it another way instead of repeating it. If they answered a question of yours, say first whether it is right and what is missing. If the lesson is wrong about something, say so. If you do not know, say so.
+- End "answer" with one short question that makes them use what you just said, unless they asked you to stop.
+- "card": one recall card about the idea in your answer, "front" and "back". ${WORTH} Otherwise leave both empty.
+
+Return ONLY valid JSON.`;
+  const raw = await askTwice((parts) => callGeminiJson(apiKey, system, parts, { temperature: 0.4, brief: true, schema: obj({ answer: str, card: obj({ front: str, back: str }) }) }), prompt, Answered);
+  const front = sanitizeMarkdown(raw.card.front).trim();
+  const back = sanitizeMarkdown(raw.card.back).trim();
+  return { answer: sanitizeMarkdown(raw.answer), ...(front && back ? { front, back } : { front: '', back: '' }) };
 }

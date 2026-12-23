@@ -3,7 +3,7 @@ import type { AnatomySpec } from './anatomy';
 import { DOMAIN_IDS } from './brand';
 import type { GameSpec } from './game';
 import type { PathBody } from './path';
-import type { Checked } from './second-look';
+import type { Checked, Proofed } from './second-look';
 
 const ProposedCard = z.object({ frontMd: z.string().min(3).max(2000), backMd: z.string().min(3).max(4000) });
 export const ProposedCards = z.object({ cards: z.array(ProposedCard).max(12) });
@@ -35,12 +35,13 @@ export const LessonSchema = z.object({
 export const PlaceSchema = z
   .object({
     topic: z.string().trim().max(60).catch(''),
+    category: z.string().trim().max(40).catch(''),
     domain: z.enum(DOMAIN_IDS).catch('other'),
     related: z.array(z.number().int()).catch([]),
     /** The student's notes it drew on. Left out when the model did not say. */
     used: z.array(z.number().int()).optional().catch(undefined),
   })
-  .catch({ topic: '', domain: 'other', related: [] });
+  .catch({ topic: '', category: '', domain: 'other', related: [] });
 export type Place = z.infer<typeof PlaceSchema>;
 
 /** The note a lesson, game or breakdown was saved as, by itself, when it was made. */
@@ -66,6 +67,7 @@ interface Made {
   createdAt: number;
   saved?: Saved;
   checked?: Checked;
+  proofed?: Proofed;
 }
 export type LessonDTO = LessonBody & Made;
 export interface GameDTO extends Made {
@@ -80,6 +82,16 @@ export interface AnatomyDTO extends Made {
 export interface PathDTO extends Made, PathBody {
   /** Seconds of the watched video that have a picture. */
   frames: number[];
+}
+/** A question asked while learning, and its answer. */
+export interface AskDTO {
+  id: string;
+  question: string;
+  answer: string;
+  /** Offered when the answer is worth remembering. */
+  card?: { front: string; back: string };
+  kept: boolean;
+  createdAt: number;
 }
 /** What the tutor makes in one go. A path is put together from these. */
 export type PieceKind = 'lesson' | 'game' | 'anatomy';

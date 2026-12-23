@@ -106,6 +106,8 @@ export function scheduleCardReview(
   stored: StoredCardFsrs,
   rating: 1 | 2 | 3 | 4,
   nowMs = Date.now(),
+  /** Picked from what was on screen. That shows less than saying it, so it earns half the extra time. */
+  recognised = false,
 ): ScheduledResult {
   const current = toFsrsCard(stored);
   const grade = toGrade(rating);
@@ -123,6 +125,13 @@ export function scheduleCardReview(
     fsrsState: nextCard.state,
     lastReviewAt: nowMs,
   };
+
+  const wait = updated.dueAt - nowMs;
+  if (recognised && rating >= 3 && wait >= DAY_MS) {
+    updated.stability = Number(((Math.min(stored.stability, updated.stability) + updated.stability) / 2).toFixed(4));
+    updated.dueAt = nowMs + Math.max(DAY_MS, Math.round(wait / 2));
+    updated.scheduledDays = Math.max(1, Math.round(updated.scheduledDays / 2));
+  }
 
   return {
     ...updated,

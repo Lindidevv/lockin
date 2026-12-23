@@ -33,6 +33,7 @@ export interface FolderWithHealth {
   parentId: string | null;
   name: string;
   domain: DomainId;
+  category: string;
   description: string;
   /** The day of the exam, at midnight UTC. */
   examAt?: number | null;

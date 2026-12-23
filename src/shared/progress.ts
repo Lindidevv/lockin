@@ -14,6 +14,8 @@ export const USUAL = {
   verify: 15_000,
   reexplain: 6_000,
   upload: 40_000,
+  ask: 5_000,
+  tidy: 7_000,
 } as const;
 export type Work = keyof typeof USUAL;
 

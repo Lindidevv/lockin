@@ -6,7 +6,7 @@ export const GEMINI_MODEL = 'gemini-3.8-flash';
 /** Tried in order. Google counts free requests per model, so a used-up one does not stop the next. */
 const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 /** Small models that answer in a second or two, and judge a short answer as well as the big ones. */
-const QUICK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash', GEMINI_MODEL];
+const QUICK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash', GEMINI_MODEL, 'gemini-3-flash-preview'];
 /** A model that has not answered by now is treated as busy. Only used where a slow answer is not expected. */
 const PATIENCE_MS = 45_000;
 /** No new model is tried after this long, so nobody waits for all of them one by one. */
@@ -18,6 +18,7 @@ const QUICK_GIVE_UP_MS = 20_000;
 const resting = new Map<string, number>();
 const MINUTE = 60_000;
 const BUSY = 'Google’s models are busy right now. Try again in a minute.';
+const TOO_FAST = 'That was a lot at once for this Gemini key. Try again in a minute.';
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
 
 export function extractYouTubeVideoId(url: string): string | null {
@@ -182,6 +183,10 @@ export function wrapUntrusted(kind: string, text: string): string {
   return `<untrusted_source kind="${kind}">\n${safe}\n</untrusted_source>`;
 }
 
+/** What earns a card. A card comes back for months, so trivia costs far more than it gives. */
+export const WORTH =
+  'Only write a card for something the student will still want to know a year from now: an idea, a cause, a trade-off, how something works or when to use it. Never for trigger phrases, file names, version numbers, dates, names of people or tools, or what the material happens to say, unless that is the subject itself. Fewer good cards beat more cards.';
+
 export async function callGeminiJson(
   apiKey: string,
   systemInstruction: string,
@@ -235,6 +240,7 @@ export async function callGeminiJson(
   let models = rested.length > 0 ? rested : all;
   let lastStatus = 500;
   let limited = false;
+  let backInAMinute = false;
   const started = Date.now();
   // Overload usually passes within seconds, so models that were only busy get one more try.
   for (let round = 0; round < 2 && models.length > 0; round++) {
@@ -256,7 +262,9 @@ export async function callGeminiJson(
       else if (![403, 404, 429].includes(res.status)) throw new Error(`Gemini API request failed (HTTP ${lastStatus}). Check your key or try again.`);
       if (res.status === 429) {
         limited = true;
-        const wholeDay = (await res.text().catch(() => '')).includes('PerDay');
+        const why = await res.text().catch(() => '');
+        const wholeDay = why.includes('PerDay');
+        if (why.includes('PerMinute') && !wholeDay) backInAMinute = true;
         resting.set(`${apiKey}:${model}`, Date.now() + (wholeDay ? 30 * MINUTE : MINUTE));
       }
     }
@@ -264,6 +272,7 @@ export async function callGeminiJson(
   }
 
   if (models.length > 0) throw new Error(BUSY);
+  if (backInAMinute) throw new Error(TOO_FAST);
   if (limited) {
     throw new Error('Today’s free requests on this Gemini key are used up. Try again later, or save another key in Settings.');
   }
@@ -390,7 +399,7 @@ Return ONLY valid JSON matching this exact structure:
 }
 Write every label, concept and visualDetail in plain words, with formulas as plain text like "2πr" and never LaTeX.
 Write every timestamp as MM:SS, or H:MM:SS past an hour, at the moment the thing is on screen.
-Produce 4-8 high-signal keyMoments, spread across the video, and 5-8 atomic suggestedCards (mixing recall, interview, and applied scenario cards).`;
+Produce 4-8 high-signal keyMoments, spread across the video, and 3-8 atomic suggestedCards (mixing recall, interview, and applied scenario cards). ${WORTH}`;
 
   const parts: Array<Record<string, unknown>> = [];
   let uploadedNameToCleanup: string | null = null;
@@ -480,7 +489,7 @@ Write a canonical AI-Verified Reference Note that:
 1. Confirms what is right and fills critical gaps.
 2. Explicitly flags and corrects any factual errors or shaky mental models in the user's notes under "## Corrections & Precision Fixes" (omit errors if none exist).
 3. Adds "## Interview & Hackathon Traps" (the exact questions/edge cases people fail under pressure).
-4. Suggests 4-6 atomic recall/interview cards to cement weak spots.
+4. Suggests 2-6 atomic recall/interview cards to cement weak spots. ${WORTH}
 
 Return ONLY valid JSON:
 {

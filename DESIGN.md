@@ -26,6 +26,12 @@
 - Anything the AI makes shows a percentage and the time left, estimated from how long past ones took. It stops short of 100% until the work is really there.
 - In revision the right answer shows at once. The AI's feedback joins it when it arrives and never holds up the next question.
 - When Claude has checked a lesson, the page says so and lists what it corrected.
+- Facts are checked a second time before the student sees them. The page says whether that happened and what it corrected, and says so plainly when the check could not run.
+- Questions are asked where they come up, under the lesson, and an answer worth keeping becomes a card in one tap.
+- Saying it in your own words counts for more than picking the right option.
+- The library is the one place to find anything: by words, category, topic or the day it was learned. Whatever it finds can be revised on the spot. Things imported from elsewhere say "added", never "learned".
+- Categories hold topics, and topics hold lessons. Two levels, no more. New lessons are filed by themselves, and a new category appears only when none fits.
+- What the student already has is never renamed, moved or merged without them accepting it.
 - Everything made is filed in a topic and joined to what it came from without being asked. "Only what I learned here" hides the rest of the brain, not just the list.
 
 ## Rules

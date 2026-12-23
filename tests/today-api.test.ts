@@ -66,6 +66,19 @@ describe('today', () => {
     expect((await me('POST', '/api/today/review', { id: 'note:nope', rating: 3 })).status).toBe(404);
   });
 
+  it('waits less for an answer that was picked than for one that was explained', async () => {
+    const { me, age, folder } = await withCards(2);
+    const ids = (await me('GET', `/api/folders/${folder.id}`)).data.cards.map((c: any) => c.id);
+    for (const day of [1, 1, 6]) {
+      for (const id of ids) await me('POST', '/api/today/review', { id, rating: 3 });
+      await age(day);
+    }
+    const said = (await me('POST', '/api/today/review', { id: ids[0], rating: 3, format: 'teach' })).data.review;
+    const picked = (await me('POST', '/api/today/review', { id: ids[1], rating: 3, format: 'choice' })).data.review;
+    expect(picked.nextDueAt - Date.now()).toBeLessThan((said.nextDueAt - Date.now()) * 0.7);
+    expect((await me('GET', '/api/weak')).data.spots).toEqual([]);
+  });
+
   it('counts an answer once, however often it is sent', async () => {
     const { me, age } = await withCards(1);
     await age(2);

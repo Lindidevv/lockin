@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asMoments, parseSearch } from '../src/server/videos';
 import { SAMPLE_ANATOMY } from '../src/shared/sample-anatomy';
-import { startApi } from './helpers/api';
+import { nothingToCorrect, startApi } from './helpers/api';
 
 const VIDEO = 'NI9wYuVIYcA';
 const renderer = (videoId: string, title: string, length: string) => ({
@@ -61,6 +61,8 @@ function world(over: { youtube?: number; ai?: number } = {}) {
     if (url.includes('youtube.com/results')) return new Response(over.youtube ? '' : PAGE, { status: over.youtube ?? 200 });
     if (url.includes('youtube.com/oembed')) return Response.json({ title: 'Heart anatomy tour', author_name: 'Bio' });
     if (over.ai) return new Response('{}', { status: over.ai });
+    const check = nothingToCorrect(init);
+    if (check) return check;
     const body = String(init?.body);
     prompts.push(body);
     const reply = body.includes('fileUri') ? ANALYSIS
@@ -263,5 +265,41 @@ describe('one lesson made of several ways', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('a video that cannot be watched', () => {
+  const answers = (...list: unknown[]) => {
+    const usual = fetch;
+    let n = 0;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if (!String(init?.body).includes('fileUri')) return usual(input, init);
+      const one = list[Math.min(n++, list.length - 1)];
+      return typeof one === 'number' ? new Response('{}', { status: one }) : Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(one) }] } }] });
+    });
+    return () => n;
+  };
+
+  it('is asked about once more when the answer is garbled', async () => {
+    world();
+    const { me } = await start();
+    const path = await makePath(me);
+    const asked = answers({ nonsense: true }, ANALYSIS);
+    const { status, data } = await me('POST', `/api/paths/${path.id}/watch`, { videoId: VIDEO });
+    expect(status).toBe(201);
+    expect(asked()).toBe(2);
+    expect(data.path.watched.moments).toHaveLength(1);
+  });
+
+  it('leaves the reason with the lesson until a video works', async () => {
+    world();
+    const { me } = await start();
+    const path = await makePath(me);
+    answers(400);
+    expect((await me('POST', `/api/paths/${path.id}/watch`, { videoId: VIDEO })).status).toBe(502);
+    expect((await me('GET', `/api/lessons/${path.id}`)).data.path.videoProblem).toMatch(/HTTP 400/);
+    world();
+    await me('POST', `/api/paths/${path.id}/watch`, { videoId: VIDEO });
+    expect((await me('GET', `/api/lessons/${path.id}`)).data.path.videoProblem).toBe('');
   });
 });

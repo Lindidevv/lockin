@@ -112,6 +112,7 @@ export const GUEST_TOPICS: FolderWithHealth[] = DOMAINS.flatMap((d, i) =>
     parentId: null,
     name: d.id,
     domain: d.id,
+    category: '',
     description: '',
     lastReviewedAt: 1,
     createdAt: i * 10 + k,

@@ -4,7 +4,7 @@ import { glowOf, headline, memoryState, placeTopics, rankTopics, sceneFor } from
 
 function topic(patch: Partial<FolderWithHealth>): FolderWithHealth {
   return {
-    id: 'a', parentId: null, name: 'A', domain: 'cs', description: '', lastReviewedAt: 1, createdAt: 1,
+    id: 'a', parentId: null, name: 'A', domain: 'cs', category: '', description: '', lastReviewedAt: 1, createdAt: 1,
     updatedAt: 1, noteCount: 0, sourceCount: 0, totalCards: 4, dueCards: 0, pendingCards: 0,
     meanRetrievability: 90, decayAlert: false, daysSinceReview: 0, ...patch,
   };

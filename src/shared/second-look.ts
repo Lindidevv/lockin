@@ -12,6 +12,10 @@ export type Fix = z.infer<typeof FixSchema>;
 export const CheckedSchema = z.object({ at: z.number(), changes: z.array(z.string()).default([]), doubts: z.array(z.string()).default([]) });
 export type Checked = z.infer<typeof CheckedSchema>;
 
+/** The check that runs while something is being made. "ran" is false when it could not, and then nobody may call it checked. */
+export const ProofedSchema = CheckedSchema.extend({ ran: z.boolean() });
+export type Proofed = z.infer<typeof ProofedSchema>;
+
 /** Names that hold a lesson together. Changing one would break it, or the links to its note. */
 const FIXED = new Set(['id', 'from', 'to', 'node', 'cites', 'role', 'machine', 'layout', 'start', 'videoId', 'second', '__proto__', 'constructor', 'prototype']);
 
@@ -26,8 +30,9 @@ export function applyFixes<T extends object>(body: T, fixes: Fix[]): T | null {
     const last = keys[keys.length - 1];
     if (!inside || typeof inside !== 'object' || !Object.hasOwn(inside, last)) return null;
     const holder = inside as Record<string, unknown>;
-    if (typeof holder[last] !== typeof to) return null;
-    holder[last] = to;
+    const value = typeof holder[last] === 'number' && typeof to === 'string' && to.trim() !== '' ? Number(to) : to;
+    if (typeof holder[last] !== typeof value || Number.isNaN(value)) return null;
+    holder[last] = value;
   }
   return copy;
 }

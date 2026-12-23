@@ -30,6 +30,8 @@ export const folders = sqliteTable('folders', {
   parentId: text('parent_id'),
   name: text('name').notNull(),
   domain: text('domain').notNull().default('other'),
+  /** The group it is shown in. Empty for topics from before categories, which are shown under their subject. */
+  category: text('category').notNull().default(''),
   description: text('description').notNull().default(''),
   /** The day of the exam, at midnight UTC. */
   examAt: integer('exam_at'),
@@ -60,6 +62,18 @@ export const lessons = sqliteTable('lessons', {
   title: text('title').notNull(),
   question: text('question').notNull(),
   bodyJson: text('body_json').notNull(),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const asks = sqliteTable('asks', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  lessonId: text('lesson_id').notNull(),
+  question: text('question').notNull(),
+  answer: text('answer').notNull(),
+  cardFront: text('card_front').notNull().default(''),
+  cardBack: text('card_back').notNull().default(''),
+  kept: integer('kept', { mode: 'boolean' }).notNull().default(false),
   createdAt: integer('created_at').notNull(),
 });
 

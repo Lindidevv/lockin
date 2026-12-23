@@ -22,6 +22,7 @@ export const AdviceSchema = z.object({
   order: z.array(z.enum(METHODS)),
   videoQuery: z.string().max(200),
   topic: z.string().max(60),
+  category: z.string().max(40).catch(''),
   domain: z.enum(DOMAIN_IDS).catch('other'),
   related: z.array(z.string().max(300)).max(6),
   /** Set when the student brought a YouTube link. */
@@ -57,6 +58,8 @@ export const PathSchema = z.object({
   /** What was brought for it but not read, or not to its end. */
   unread: z.array(z.string()).default([]).catch([]),
   watched: z.object({ videoId: z.string(), summary: z.string().default(''), moments: z.array(MomentSchema) }).optional().catch(undefined),
+  /** Why no video could be watched the last time. Empty once one was. */
+  videoProblem: z.string().optional().catch(undefined),
   /** The lesson, breakdown and game made for this path, and "done" once its recall cards exist. */
   made: z.record(z.string()).default({}),
 });
@@ -100,6 +103,7 @@ export function guessAdvice(question: string): Advice {
     order: ['text', 'video', 'pieces', 'game', 'recall'],
     videoQuery: `${question.slice(0, 150)} explained`,
     topic: '',
+    category: '',
     domain: 'other',
     related: [],
     by: 'rules',

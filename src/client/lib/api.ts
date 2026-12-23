@@ -1,6 +1,8 @@
 import type { DomainId } from '../../shared/brand';
 import type { KnowledgeGraph } from '../../shared/graph';
-import type { AnatomyDTO, GameDTO, LessonDTO, LessonListItem, PathDTO } from '../../shared/learn';
+import type { Library, TidyChoice, TidyPlan } from '../../shared/library';
+import type { Proofed } from '../../shared/second-look';
+import type { AnatomyDTO, AskDTO, GameDTO, LessonDTO, LessonListItem, PathDTO } from '../../shared/learn';
 import type { Advice, Method } from '../../shared/path';
 import type { TodayItem, TodayPlan } from '../../shared/today';
 import type { WeakCard } from '../../shared/weak';
@@ -90,7 +92,7 @@ export const api = {
   // Radar & Folders
   radar: () => req<RadarSummary>('/api/radar'),
   listFolders: () => req<{ folders: FolderWithHealth[] }>('/api/folders'),
-  createFolder: (payload: { name: string; domain: DomainId; description?: string }) =>
+  createFolder: (payload: { name: string; domain: DomainId; category?: string; description?: string }) =>
     req<{ folder: FolderWithHealth }>('/api/folders', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -233,7 +235,22 @@ export const api = {
   findVideos: (id: string) => timed('videos', req<{ path: PathDTO }>(`/api/paths/${encodeURIComponent(id)}/videos`, { method: 'POST' })),
   watchVideo: (id: string, videoId: string, title?: string) =>
     timed('watch', req<{ path: PathDTO }>(`/api/paths/${encodeURIComponent(id)}/watch`, { method: 'POST', body: JSON.stringify({ videoId, title }) })),
-  pathRecall: (id: string) => timed('recall', req<{ items: TodayItem[] }>(`/api/paths/${encodeURIComponent(id)}/recall`, { method: 'POST' })),
+  pathRecall: (id: string) => timed('recall', req<{ items: TodayItem[]; proofed?: Proofed }>(`/api/paths/${encodeURIComponent(id)}/recall`, { method: 'POST' })),
+
+  // Questions asked inside a lesson
+  asks: (lessonId: string) => req<{ asks: AskDTO[] }>(`/api/lessons/${encodeURIComponent(lessonId)}/asks`),
+  ask: (lessonId: string, question: string) => timed('ask', req<{ ask: AskDTO }>(`/api/lessons/${encodeURIComponent(lessonId)}/ask`, { method: 'POST', body: JSON.stringify({ question }) })),
+  keepAsk: (id: string) => req<{ ok: boolean }>(`/api/asks/${encodeURIComponent(id)}/keep`, { method: 'POST' }),
+
+  // Finding and filing
+  library: (q: string, all: boolean) => req<Library>(`/api/library?q=${encodeURIComponent(q)}${all ? '&all=1' : ''}`),
+  revise: (what: { noteIds: string[]; cardIds: string[] }) => req<{ items: TodayItem[] }>('/api/revise', { method: 'POST', body: JSON.stringify(what) }),
+  moveNote: (noteId: string, to: { folderId: string } | { topic: string; category: string }) =>
+    req<{ saved: { noteId: string; folderId: string; folderName: string } }>(`/api/notes/${encodeURIComponent(noteId)}/move`, { method: 'PUT', body: JSON.stringify(to) }),
+  setCategory: (folderId: string, category: string) => req<{ category: string }>(`/api/folders/${encodeURIComponent(folderId)}/category`, { method: 'PUT', body: JSON.stringify({ category }) }),
+  tidy: () => timed('tidy', req<TidyPlan>('/api/tidy', { method: 'POST' })),
+  applyTidy: (plan: TidyChoice) =>
+    req<{ topics: number; notes: number }>('/api/tidy/apply', { method: 'POST', body: JSON.stringify(plan) }),
 
   // Today's revision
   today: () => req<TodayPlan>(`/api/today?tz=${tz()}`),
@@ -246,7 +263,7 @@ export const api = {
   deleteReminder: (endpoint: string) => req<{ ok: true }>('/api/reminders', { method: 'DELETE', body: JSON.stringify({ endpoint }) }),
   weak: () => req<{ spots: WeakCard[]; items: TodayItem[] }>('/api/weak'),
   setExam: (folderId: string, date: string | null) => req<{ examAt: number | null }>(`/api/folders/${folderId}/exam`, { method: 'PUT', body: JSON.stringify({ date }) }),
-  reviewToday: (payload: { id: string; rating: 1 | 2 | 3 | 4; userAnswerText?: string; aiScore?: number; aiFeedback?: string; missed?: string[]; durationMs?: number; submission?: string }) =>
+  reviewToday: (payload: { id: string; rating: 1 | 2 | 3 | 4; format?: TodayItem['format']; userAnswerText?: string; aiScore?: number; aiFeedback?: string; missed?: string[]; durationMs?: number; submission?: string }) =>
     req<{ review: { cardId: string; nextDueAt: number } }>('/api/today/review', { method: 'POST', keepalive: true, body: JSON.stringify(payload) }),
 
   drillQueue: (opts?: { folderId?: string; cram?: boolean; mix?: boolean }) => {

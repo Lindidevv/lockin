@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { repo } from '../db/repo';
 import { cards, folders, lessons, notes, reviewLogs, users } from '../db/schema';
 import { withoutFrontmatter } from '../shared/learn';
-import { isRested, pickToday, readVariants, SESSION_SIZE, toItems, type Picked, type Recallable, type TodayPlan, type Variants } from '../shared/today';
+import { FORMATS, isRecognised, isRested, pickToday, readVariants, SESSION_SIZE, toItems, type Picked, type Recallable, type TodayPlan, type Variants } from '../shared/today';
 import type { CardDTO, SafeUser } from '../shared/types';
 import { weakSpots, type WeakCard } from '../shared/weak';
 import { extractYouTubeVideoId, type gradeRecallAnswer } from './gemini';
@@ -26,6 +26,10 @@ const readMissed = (json: string): string[] => {
   }
 };
 const NOTE = 'note:';
+/** A chosen session may be a little longer than the daily one. */
+const REVISE_SIZE = 12;
+const Ids = z.array(z.string().min(1).max(100));
+const Revise = z.object({ noteIds: Ids.max(60).default([]), cardIds: Ids.max(2000).default([]) }).refine((r) => r.noteIds.length + r.cardIds.length > 0);
 /** What an answer left out, as the AI listed it. */
 export const MissedPoints = z.array(z.string().transform((s) => s.trim().slice(0, 200))).transform((l) => l.filter(Boolean).slice(0, 6)).optional();
 const Grade = z.object({ id: z.string().min(1).max(100), format: z.enum(['teach', 'picture']), answer: z.string().trim().min(1).max(8000) });
@@ -36,6 +40,7 @@ const Review = z.object({
   aiScore: z.number().int().min(0).max(100).optional(),
   aiFeedback: z.string().max(4000).transform((s) => s.slice(0, 1000)).optional(),
   missed: MissedPoints,
+  format: z.enum(FORMATS).optional(),
   submission: z.string().max(64).optional(),
   durationMs: z.number().int().min(0).transform((ms) => Math.min(ms, 600_000)).optional(),
 });
@@ -51,6 +56,23 @@ const asReady = (card: CardDTO): Ready => ({ ...card, folderName: card.folderNam
 
 const teachFront = (title: string) => `Explain "${title}" as if you were teaching it to a friend.`;
 const teachBack = (md: string) => withoutFrontmatter(md).split('\n\n## In my own words')[0].slice(0, 2400);
+
+/** A note as a question: teach it back. */
+const asLearned = (note: typeof notes.$inferSelect, folderName: string): Ready => ({
+  id: `${NOTE}${note.id}`,
+  folderId: note.folderId,
+  folderName,
+  frontMd: teachFront(note.title),
+  backMd: teachBack(note.contentMd),
+  dueAt: note.createdAt,
+  reps: 0,
+  // Nothing brought it back since it was learned, so it goes ahead of cards that are merely new.
+  retrievability: 50,
+  lastReviewAt: null,
+  learnedAt: note.createdAt,
+  variants: {},
+  written: true,
+});
 
 /** Notes learned here a day or more ago that no card has ever tested, and that are not part of a path with its own questions. */
 async function untested(db: AppDatabase, userId: string, now: number): Promise<Ready[]> {
@@ -75,21 +97,7 @@ async function untested(db: AppDatabase, userId: string, now: number): Promise<R
     )
     .orderBy(notes.createdAt)
     .limit(20);
-  return rows.map(({ note, folderName }) => ({
-    id: `${NOTE}${note.id}`,
-    folderId: note.folderId,
-    folderName,
-    frontMd: teachFront(note.title),
-    backMd: teachBack(note.contentMd),
-    dueAt: note.createdAt,
-    reps: 0,
-    // Nothing brought it back since it was learned, so it goes ahead of cards that are merely new.
-    retrievability: 50,
-    lastReviewAt: null,
-    learnedAt: note.createdAt,
-    variants: {},
-    written: true,
-  }));
+  return rows.map(({ note, folderName }) => asLearned(note, folderName));
 }
 
 /** How many cards are looked through for one day. */
@@ -212,6 +220,28 @@ export function registerTodayRoutes(app: LearnApp, { requireUser, withAi, check 
     return c.json({ spots, items: toItems(picked, frames) });
   });
 
+  /** A session on exactly what the student chose. It is their call, so even something seen a minute ago is asked. */
+  app.post('/api/revise', async (c) => {
+    const auth = requireUser(c);
+    if (!auth) return c.json({ error: 'Unauthorized' }, 401);
+    const given = Revise.safeParse(await c.req.json().catch(() => null));
+    if (!given.success) return c.json({ error: 'Choose what to revise first.' }, 400);
+    const db = c.get('db');
+    const wanted = new Set(given.data.cardIds);
+    const [list, fresh] = await Promise.all([
+      wanted.size > 0 ? repo.listCards(db, auth.user.id, { status: ['active', 'leech'], limit: 5000 }) : [],
+      given.data.noteIds.length > 0
+        ? db.select({ note: notes, folderName: folders.name }).from(notes).innerJoin(folders, eq(folders.id, notes.folderId)).where(and(eq(notes.userId, auth.user.id), inArray(notes.id, given.data.noteIds)))
+        : [],
+    ]);
+    const picked = [...fresh.filter(({ note }) => teachBack(note.contentMd).trim()).map((r) => asLearned(r.note, r.folderName)), ...list.filter((card) => wanted.has(card.id)).map(asReady)]
+      .sort((a, b) => (a.reps > 0 ? a.retrievability : -1) - (b.reps > 0 ? b.retrievability : -1))
+      .slice(0, REVISE_SIZE)
+      .map((card) => ({ ...card, reason: 'You chose this' }));
+    const frames = await readyFrames(db, auth.user.id, picked.flatMap((p) => p.variants.picture?.videoId ?? []));
+    return c.json({ items: toItems(picked, frames) });
+  });
+
   app.post('/api/today/grade', async (c) => {
     const auth = requireUser(c);
     if (!auth) return c.json({ error: 'Unauthorized' }, 401);
@@ -242,7 +272,7 @@ export function registerTodayRoutes(app: LearnApp, { requireUser, withAi, check 
     if (!auth) return c.json({ error: 'Unauthorized' }, 401);
     const given = Review.safeParse(await c.req.json().catch(() => null));
     if (!given.success) return c.json({ error: 'Invalid review' }, 400);
-    const { id, ...answer } = given.data;
+    const { id, format, ...answer } = given.data;
     const db = c.get('db');
     let cardId: string | undefined = id;
     if (id.startsWith(NOTE)) {
@@ -255,7 +285,7 @@ export function registerTodayRoutes(app: LearnApp, { requireUser, withAi, check 
         had?.id ??
         (await repo.createCard(db, auth.user.id, { folderId: note.folderId, noteId: note.id, frontMd: teachFront(note.title), backMd: teachBack(note.contentMd), status: 'active', variantsJson: '{}' }, learned))?.id;
     }
-    const review = cardId ? await repo.recordReview(db, auth.user.id, { ...answer, cardId }) : null;
+    const review = cardId ? await repo.recordReview(db, auth.user.id, { ...answer, cardId, recognised: isRecognised(format) }) : null;
     return review ? c.json({ review }) : c.json({ error: 'Card not found' }, 404);
   });
 

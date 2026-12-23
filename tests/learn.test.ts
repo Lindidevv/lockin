@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_GAME } from '../src/shared/sample-game';
 import { SAMPLE_ANATOMY } from '../src/shared/sample-anatomy';
-import { startApi } from './helpers/api';
+import { nothingToCorrect, startApi } from './helpers/api';
 
 const LESSON = {
   title: 'Why attention works',
@@ -21,6 +21,8 @@ const LESSON = {
 function gemini(...replies: unknown[]) {
   const sent: string[] = [];
   vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const check = nothingToCorrect(init);
+    if (check) return check;
     sent.push(String(init.body));
     const reply = replies[Math.min(sent.length - 1, replies.length - 1)];
     if (reply === 'down') return new Response('{}', { status: 500 });

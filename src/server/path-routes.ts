@@ -12,6 +12,7 @@ import { asNote, readBody, type Ctx, type LearnApp } from './learn-routes';
 import type { QuotaAction } from './quota';
 import { findPassages } from './search';
 import { adviseMethods, chooseVideos, writeRecall, type Known } from './tutor';
+import { fits, proof } from './fact-check';
 import type { AppDatabase, AppVariables } from './types';
 import { asMoments, cachedVideo, searchYouTube, sensible, videoTitle, watchAndRemember } from './videos';
 
@@ -44,6 +45,8 @@ const Frame = z.union([
 ]);
 /** A moment nobody could photograph for this long is left as a playable moment. */
 const GIVE_UP_MS = 30 * 86_400_000;
+/** The AI answered, but not with something that can be read. */
+const isGarbled = (err: unknown) => err instanceof z.ZodError || err instanceof SyntaxError || (err instanceof Error && /empty response/.test(err.message));
 const LINK = /https?:\/\/\S+/;
 
 /** Which moments of these videos have a picture ready, as "videoId:second". */
@@ -147,7 +150,7 @@ export function registerPathRoutes(app: LearnApp, { requireUser, tokenOwner, wit
       made: {},
       sources: [],
     };
-    const place: Place = { topic: advice.topic, domain: advice.domain, related: advice.related.map((_, i) => i + 1) };
+    const place: Place = { topic: advice.topic, category: advice.category, domain: advice.domain, related: advice.related.map((_, i) => i + 1) };
     const about = await save(db, auth.user.id, { kind: 'path', title: advice.title, question, body, sources: [], place, learned: advice.related });
     return c.json({ path: { ...body, ...about, frames: [] } satisfies PathDTO }, 201);
   });
@@ -189,7 +192,7 @@ export function registerPathRoutes(app: LearnApp, { requireUser, tokenOwner, wit
         ? known
         : [{ videoId, title: (title || 'Your video').slice(0, 200), channel: '', length: '', why: 'The one you brought.' }, ...known];
       await wantFrames(db, row.userId, moments.map((m) => ({ videoId, second: m.second })));
-      return { path: await change(db, row.userId, row.id, { videos, searchBlocked: false, watched: { videoId, summary, moments } }) };
+      return { path: await change(db, row.userId, row.id, { videos, searchBlocked: false, videoProblem: '', watched: { videoId, summary, moments } }) };
     };
     const hit = await cachedVideo(c.get('db'), videoId);
     if (hit) {
@@ -202,7 +205,14 @@ export function registerPathRoutes(app: LearnApp, { requireUser, tokenOwner, wit
       return c.json(await keep(c.get('db'), hit.summaryMd, moments, hit.title), 201);
     }
     return withAi(c, 'video_watch', async (apiKey, db) => {
-      const seen = await watchAndRemember(db, apiKey, videoId, { name: path.title, domain: 'other' });
+      const watch = () => watchAndRemember(db, apiKey, videoId, { name: path.title, domain: 'other' });
+      const seen = await watch()
+        // One garbled answer says nothing about the video, so it is asked for once more.
+        .catch((err) => (isGarbled(err) ? watch() : Promise.reject(err)))
+        .catch(async (err) => {
+          await change(db, row.userId, row.id, { videoProblem: isGarbled(err) ? 'The AI sent back something unusable.' : String((err as Error).message).slice(0, 300) });
+          throw err;
+        });
       return keep(db, seen.summaryMd, seen.keyMoments, seen.title);
     });
   });
@@ -237,7 +247,14 @@ export function registerPathRoutes(app: LearnApp, { requireUser, tokenOwner, wit
         ...pieces.map((p) => readBody(p)).filter((b) => b !== null).map(asNote),
         ...(path.watched ? [`${path.watched.summary}\n${path.watched.moments.map((m) => `- ${m.label}: ${m.concept}`).join('\n')}`] : []),
       ].join('\n\n');
-      const cards = await writeRecall(apiKey, path.title, taught, path.watched?.moments ?? []);
+      const written = await writeRecall(apiKey, path.title, taught, path.watched?.moments ?? []);
+      const { body: read, proofed } = await proof(
+        apiKey,
+        row.question,
+        { cards: Object.fromEntries(written.map(({ front, back, points, variants }, i) => [`c${i}`, { front, back, points, variants }])) },
+        fits.cards,
+      );
+      const cards = written.map((card, i) => ({ ...card, ...read.cards[`c${i}`] }));
       // Another tab may have written them in the meantime.
       const since = await questions(db, userId, filed.noteId);
       if (since) return { items: since };
@@ -257,11 +274,11 @@ export function registerPathRoutes(app: LearnApp, { requireUser, tokenOwner, wit
       }
       await db
         .update(lessons)
-        .set({ bodyJson: sql`json_set(${lessons.bodyJson}, '$.made.recall', 'done')` })
+        .set({ bodyJson: sql`json_set(${lessons.bodyJson}, '$.made.recall', 'done', '$.proofed', json(${JSON.stringify(proofed)}))` })
         .where(and(eq(lessons.userId, userId), eq(lessons.id, row.id)));
       const items = await questions(db, userId, filed.noteId);
       if (!items) throw new Error('Its topic was deleted, so there is nowhere to keep the questions.');
-      return { items };
+      return { items, proofed };
     });
   });
   app.get('/api/frames/:videoId/:second', async (c) => {

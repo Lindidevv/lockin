@@ -21,11 +21,16 @@ import { pathAsNote, PathSchema, type Method } from '../shared/path';
 import type { SafeUser } from '../shared/types';
 import { randomId } from './crypto';
 import { gradeRecallAnswer, sanitizeMarkdown } from './gemini';
-import { CheckedSchema } from '../shared/second-look';
+import { CATCH_ALL, categoryOf, distinctNames, nameKey } from '../shared/naming';
+import { CheckedSchema, ProofedSchema } from '../shared/second-look';
 import { commitQuota, refundQuota, reserveQuota, type QuotaAction } from './quota';
+import { registerAskRoutes } from './ask-routes';
+import { registerLibraryRoutes } from './library-routes';
+import { fits, proof } from './fact-check';
 import { registerPathRoutes } from './path-routes';
 import { findPassages } from './search';
 import { registerBringRoutes } from './bring-routes';
+import { registerOrganiseRoutes } from './organise-routes';
 import { registerReminderRoutes } from './reminder-routes';
 import { registerSecondLookRoutes } from './second-look-routes';
 import { registerTodayRoutes } from './today-routes';
@@ -62,12 +67,13 @@ const saved = SavedSchema.optional().catch(undefined);
 /** The explanation that scored highest so far, as it was put in the note. */
 const Best = z.object({ score: z.number(), words: z.string() });
 const checked = CheckedSchema.optional().catch(undefined);
+const proofed = ProofedSchema.optional().catch(undefined);
 /** The note it was asked from, which its own note is not. */
 const aboutNoteId = z.string().optional().catch(undefined);
-const StoredLesson = LessonSchema.extend({ sources: Sources, saved, aboutNoteId, checked, best: Best.optional().catch(undefined) });
-const StoredGame = z.object({ spec: GameSpecSchema, sources: Sources, saved, aboutNoteId, checked });
-const StoredAnatomy = z.object({ spec: AnatomySchema, sources: Sources, saved, aboutNoteId, checked });
-const StoredPath = PathSchema.extend({ sources: Sources, saved, checked });
+const StoredLesson = LessonSchema.extend({ sources: Sources, saved, aboutNoteId, checked, proofed, best: Best.optional().catch(undefined) });
+const StoredGame = z.object({ spec: GameSpecSchema, sources: Sources, saved, aboutNoteId, checked, proofed });
+const StoredAnatomy = z.object({ spec: AnatomySchema, sources: Sources, saved, aboutNoteId, checked, proofed });
+const StoredPath = PathSchema.extend({ sources: Sources, saved, checked, proofed });
 
 /** Reads back something saved. Null when the saved data is damaged or from an older shape. */
 export function readBody(row: { kind: string; bodyJson: string }) {
@@ -96,6 +102,12 @@ type Stored = NonNullable<ReturnType<typeof readBody>>;
 const inside = (b: Stored) => (b.game ?? b.anatomy ?? b.path ?? b.lesson)!;
 export const asNote = (b: Stored) =>
   b.game ? gameAsNote(b.game.spec) : b.anatomy ? anatomyAsNote(b.anatomy.spec) : b.path ? pathAsNote(b.path) : lessonAsNote(b.lesson!);
+/** The note a lesson was filed as. */
+export async function savedIn(db: AppDatabase, userId: string, lessonId: string): Promise<string | undefined> {
+  const [row] = await db.select().from(lessons).where(and(eq(lessons.userId, userId), eq(lessons.id, lessonId))).limit(1);
+  const body = row && readBody(row);
+  return body ? inside(body).saved?.noteId : undefined;
+}
 /** Which way of learning each piece of a path is. */
 const WAY: Record<PieceKind, Method> = { lesson: 'text', anatomy: 'pieces', game: 'game' };
 const DAMAGED = 'This one cannot be opened any more. Delete it and make a new one.';
@@ -191,10 +203,11 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
   /** The topics, and what was learned or written here before, that something new can be filed under and joined to. */
   async function known(db: AppDatabase, userId: string): Promise<Known> {
     const [topics, earlier] = await Promise.all([
-      db.select({ name: folders.name }).from(folders).where(eq(folders.userId, userId)).orderBy(desc(folders.updatedAt)).limit(40),
+      db.select().from(folders).where(eq(folders.userId, userId)).orderBy(desc(folders.updatedAt)).limit(40),
       db.select({ title: notes.title }).from(notes).where(and(eq(notes.userId, userId), notInArray(notes.origin, ['vault', '']))).orderBy(desc(notes.createdAt), desc(notes.id)).limit(60),
     ]);
-    return { topics: topics.map((t) => t.name), learned: [...new Set(earlier.map((l) => l.title))] };
+    const named = topics.filter((t) => nameKey(t.name) !== nameKey(CATCH_ALL));
+    return { topics: named.map((t) => t.name), categories: distinctNames(named.filter((t) => t.category || t.domain !== 'other').map(categoryOf)), learned: [...new Set(earlier.map((l) => l.title))] };
   }
 
   /** The notes a piece is built from. Inside a guided lesson: what the student brought, and what its video said. */
@@ -220,12 +233,10 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
 
     const home = parent?.kind === 'path' ? readBody(parent)?.path?.saved?.folderId : undefined;
     const mine = await db.select().from(folders).where(eq(folders.userId, userId));
-    const wanted = place.topic.toLowerCase();
     const folder =
       mine.find((f) => f.id === home) ??
-      mine.find((f) => wanted && f.name.toLowerCase() === wanted) ??
-      (!wanted ? mine.find((f) => f.id === sources[0]?.folderId) : undefined) ??
-      (await repo.findOrCreateFolderByName(db, userId, place.topic || 'Learned', place.domain));
+      (!place.topic ? mine.find((f) => f.id === sources[0]?.folderId) : undefined) ??
+      (await repo.topicFor(db, userId, place));
     const note = await repo.upsertNote(db, userId, {
       folderId: folder.id,
       authorType: 'ai_summary',
@@ -251,6 +262,9 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
   const paths = registerPathRoutes(app, { requireUser, withAi, load, known, save, tokenOwner });
   registerSecondLookRoutes(app, { tokenOwner });
   const { waiting } = registerTodayRoutes(app, { requireUser, withAi, check });
+  registerAskRoutes(app, { requireUser, withAi, load });
+  registerLibraryRoutes(app, { requireUser });
+  registerOrganiseRoutes(app, { requireUser, withAi });
   registerReminderRoutes(app, { requireUser, waiting });
   registerBringRoutes(app, { requireUser, withAi, load, known, save, tokenOwner });
 
@@ -261,7 +275,9 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
     const { question, noteId, fromId } = ask.data;
     return withAi(c, 'quiz_gen', async (apiKey, db, userId) => {
       const [passages, k] = await Promise.all([aboutNotes(db, userId, noteId, fromId).then((about) => findPassages(db, userId, question, { about })), known(db, userId)]);
-      const { body, place } = await writeLesson(apiKey, question, passages, k);
+      const { body: written, place } = await writeLesson(apiKey, question, passages, k);
+      const { body: lesson, proofed } = await proof(apiKey, question, LessonSchema.parse(written), fits.lesson);
+      const body = { ...lesson, sources: written.sources, proofed };
       const about = await save(db, userId, { kind: 'lesson', title: body.title, question, body, sources: body.sources, place, learned: k.learned, fromId, aboutNoteId: noteId });
       return { lesson: { ...body, ...about } };
     });
@@ -269,8 +285,22 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
 
   /** Games and breakdowns differ only in who writes them. */
   for (const [path, kind, write] of [
-    ['/api/games', 'game', writeGame],
-    ['/api/anatomies', 'anatomy', writeAnatomy],
+    [
+      '/api/games',
+      'game',
+      async (...a: Parameters<typeof writeGame>) => {
+        const { spec, place } = await writeGame(...a);
+        return { ...(await proof(a[0], a[1], spec, fits.game)), place };
+      },
+    ],
+    [
+      '/api/anatomies',
+      'anatomy',
+      async (...a: Parameters<typeof writeAnatomy>) => {
+        const { spec, place } = await writeAnatomy(...a);
+        return { ...(await proof(a[0], a[1], spec, fits.anatomy)), place };
+      },
+    ],
   ] as const) {
     app.post(path, async (c) => {
       if (!requireUser(c)) return c.json({ error: 'Unauthorized' }, 401);
@@ -279,10 +309,10 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
       const { question, noteId, fromId } = ask.data;
       return withAi(c, 'quiz_gen', async (apiKey, db, userId) => {
         const [passages, k] = await Promise.all([aboutNotes(db, userId, noteId, fromId).then((about) => findPassages(db, userId, question, { about, limit: 6 })), known(db, userId)]);
-        const { spec, place } = await write(apiKey, question, passages, k);
+        const { body: spec, proofed, place } = await write(apiKey, question, passages, k);
         const sources: LessonSource[] = passages.filter((_, i) => place.used?.includes(i + 1) ?? true).map(({ text: _text, ...s }) => s);
-        const about = await save(db, userId, { kind, title: spec.title, question, body: { spec, sources }, sources, place, learned: k.learned, fromId, aboutNoteId: noteId });
-        return { [kind]: { spec, sources, ...about } };
+        const about = await save(db, userId, { kind, title: spec.title, question, body: { spec, sources, proofed }, sources, place, learned: k.learned, fromId, aboutNoteId: noteId });
+        return { [kind]: { spec, sources, proofed, ...about } };
       });
     });
   }
@@ -383,7 +413,7 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
     if (!folder) return c.json({ error: 'Topic not found' }, 404);
     let note = filed ? await repo.getNote(db, row.userId, filed.noteId) : null;
     if (note && note.folderId !== folder.id) {
-      await repo.moveNote(db, row.userId, note.id, folder.id);
+      await repo.moveNotes(db, row.userId, [note.id], folder.id);
       note = { ...note, folderId: folder.id };
     }
     // Made before notes were saved by themselves, or the note was deleted since.
@@ -410,6 +440,7 @@ export function registerLearnRoutes(app: App, { requireUser, resolveGeminiKey, t
     for (const card of fresh) {
       await repo.createCard(db, row.userId, {
         folderId: keep.data.folderId,
+        noteId: note?.id,
         cardType: 'recall',
         frontMd: sanitizeMarkdown(card.frontMd),
         backMd: sanitizeMarkdown(card.backMd),

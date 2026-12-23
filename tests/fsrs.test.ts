@@ -10,6 +10,30 @@ import {
 
 const DAY_MS = 86_400_000;
 
+describe('an answer that was only recognised', () => {
+  const now = Date.UTC(2026, 0, 10);
+  const held = { ...initialFsrsState(now - 10 * 86_400_000), stability: 10, difficulty: 5, reps: 3, fsrsState: 2, scheduledDays: 10, dueAt: now, lastReviewAt: now - 10 * 86_400_000 };
+
+  it('comes back sooner than one said in your own words, but later than before', () => {
+    const said = scheduleCardReview(held, 3, now);
+    const picked = scheduleCardReview(held, 3, now, true);
+    expect(picked.stability).toBeLessThan(said.stability);
+    expect(picked.stability).toBeGreaterThan(held.stability);
+    expect(picked.dueAt - now).toBeLessThan((said.dueAt - now) * 0.7);
+    expect(picked.dueAt - now).toBeGreaterThanOrEqual(86_400_000);
+    expect(picked.lapses).toBe(held.lapses);
+  });
+
+  it('changes nothing about one that was missed', () => {
+    expect(scheduleCardReview(held, 1, now, true).stability).toBe(scheduleCardReview(held, 1, now).stability);
+  });
+
+  it('still lets a new card through its first short steps', () => {
+    const fresh = initialFsrsState(now);
+    expect(scheduleCardReview(fresh, 3, now, true).dueAt).toBe(scheduleCardReview(fresh, 3, now).dueAt);
+  });
+});
+
 describe('FSRS-5 forgetting curve & decay radar', () => {
   it('progresses intervals cleanly on Good reviews and decays over elapsed days', () => {
     const t0 = Date.UTC(2026, 5, 1);

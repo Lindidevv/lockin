@@ -15,3 +15,10 @@ export function whenNext(dueAt: number, now = Date.now()): string {
   if (days < 45) return `in ${days} days`;
   return `in ${Math.round(days / 30)} months`;
 }
+
+/** The day something happened, in the student's own time. The year is left out while it is still this one. */
+export function onDay(at: number, now = Date.now()): string {
+  const day = new Date(at);
+  if (day.toDateString() === new Date(now).toDateString()) return 'today';
+  return day.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(day.getFullYear() !== new Date(now).getFullYear() && { year: 'numeric' }) });
+}

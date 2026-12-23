@@ -30,10 +30,12 @@ const FolderDetailPage = page('FolderDetailPage', () => import('./pages/FolderDe
 const KnowledgePage = page('KnowledgePage', () => import('./pages/KnowledgePage'), /^\/app\/knowledge/);
 const LandingPage = page('LandingPage', () => import('./pages/LandingPage'), /^\/$/);
 const LearnPage = page('LearnPage', () => import('./pages/LearnPage'), /^\/app\/learn\/?$/);
+const LibraryPage = page('LibraryPage', () => import('./pages/LibraryPage'), /^\/app\/library/);
 const LessonPage = page('LessonPage', () => import('./pages/LessonPage'), /^\/app\/learn\/./);
 const QuizzesPage = page('QuizzesPage', () => import('./pages/QuizzesPage'), /^\/app\/quizzes/);
 const RadarHomePage = page('RadarHomePage', () => import('./pages/RadarHomePage'), /^\/app\/?$/);
 const SettingsPage = page('SettingsPage', () => import('./pages/SettingsPage'), /^\/app\/settings/);
+const TidyPage = page('TidyPage', () => import('./pages/TidyPage'), /^\/app\/tidy/);
 const WeakPage = page('WeakPage', () => import('./pages/WeakPage'), /^\/app\/weak/);
 const TodayPage = page('TodayPage', () => import('./pages/TodayPage'), /^\/app\/today/);
 
@@ -85,6 +87,8 @@ export function App() {
             <Route path="learn/:id" element={<LessonPage />} />
             <Route path="explain" element={<ExplainPage />} />
             <Route path="today" element={<TodayPage />} />
+            <Route path="library" element={<LibraryPage />} />
+            <Route path="tidy" element={<TidyPage />} />
             <Route path="weak" element={<WeakPage />} />
             <Route path="drill" element={<DrillArenaPage />} />
             <Route path="folders/:id" element={<FolderDetailPage />} />

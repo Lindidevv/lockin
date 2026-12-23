@@ -6,6 +6,7 @@ import { push, reasons, type Direction, type GameSpec, type GameState } from '..
 import type { AnatomyDTO, GameDTO, LessonDTO, PathDTO } from '../../shared/learn';
 import { SAMPLE_ANATOMY } from '../../shared/sample-anatomy';
 import { SAMPLE_GAME } from '../../shared/sample-game';
+import { AskAbout } from '../components/AskAbout';
 import { AnatomyBoard } from '../components/AnatomyBoard';
 import { GameBoard, type Prediction } from '../components/GameBoard';
 import { GradeView } from '../components/GradeView';
@@ -19,6 +20,7 @@ import { CheckedBy } from '../components/CheckedBy';
 import { Making } from '../components/Making';
 import { SpeakButton } from '../components/SpeakButton';
 import { api, ApiError, type RecallGrade } from '../lib/api';
+import { onDay } from '../lib/plain';
 import { useMake } from '../lib/use-make';
 
 type Found = Piece & { path?: PathDTO };
@@ -78,7 +80,9 @@ function OnePiece({ found, sample = false, step }: { found: Piece; sample?: bool
   return (
     <>
       {found.lesson ? <Lesson lesson={found.lesson} step={step} /> : found.game ? <Game game={found.game} sample={sample} step={step} /> : found.anatomy && <Anatomy anatomy={found.anatomy} sample={sample} step={step} />}
-      <CheckedBy checked={made?.checked} />
+      <CheckedBy checked={made?.checked} proofed={made?.proofed} />
+      {made && !sample && <AskAbout lessonId={made.id} />}
+      {made && !sample && !step && made.createdAt > 0 && <p className="lesson-from">Learned {onDay(made.createdAt)}.</p>}
     </>
   );
 }

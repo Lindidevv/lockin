@@ -74,6 +74,7 @@ export function RecallSession({ items, better, onDone }: { items: TodayItem[]; b
         const { review } = await api.reviewToday({
           id: item.id,
           rating,
+          format: item.format,
           userAnswerText: answer.text || undefined,
           aiScore: grade?.score,
           aiFeedback: grade?.feedback,

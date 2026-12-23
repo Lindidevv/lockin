@@ -24,6 +24,7 @@ import { FolderRetentionChart } from '../components/FolderRetentionChart';
 import { MarkdownView } from '../components/MarkdownView';
 import { TopicNotes } from '../components/TopicNotes';
 import { memoryState } from '../cortex/model';
+import { CategoryField } from '../components/CategoryField';
 import { ExamDate } from '../components/ExamDate';
 import { Making } from '../components/Making';
 import { api, ApiError } from '../lib/api';
@@ -321,6 +322,7 @@ export function FolderDetailPage() {
         </div>
       </div>
 
+      <CategoryField topic={folder} onChange={(category) => setFolder((f) => f && { ...f, category })} />
       <ExamDate folderId={folder.id} examAt={folder.examAt} onChange={(examAt) => setFolder((f) => f && { ...f, examAt })} />
 
       {uploadingClip && <Making work="upload" label="Reading your clip." />}

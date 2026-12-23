@@ -423,6 +423,7 @@ export function createApp() {
     name: z.string().min(1).max(100),
     domain: z.enum(DOMAIN_IDS).default('other'),
     description: z.string().max(400).optional(),
+    category: z.string().trim().max(40).optional(),
     parentId: z.string().nullable().optional(),
   });
 

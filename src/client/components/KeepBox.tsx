@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { Saved } from '../../shared/learn';
 import type { FolderWithHealth } from '../../shared/types';
 import { api, ApiError } from '../lib/api';
+import { TopicOptions } from './TopicOptions';
 
 interface Card {
   frontMd: string;
@@ -122,11 +123,7 @@ export function KeepBox({ lessonId, cards, saved, suggested, onKept }: Props) {
           <label>
             Topic
             <select value={topic} onChange={(e) => setTopic(e.target.value)}>
-              {topics.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
+              <TopicOptions topics={topics} />
             </select>
           </label>
           <button type="button" className="btn-lime" disabled={saving} onClick={() => void keep()}>

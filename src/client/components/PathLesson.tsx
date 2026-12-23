@@ -2,19 +2,22 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Link } from 'react-router-dom';
 import type { AnatomyDTO, GameDTO, LessonDTO, PathDTO } from '../../shared/learn';
 import { clock, METHOD_INFO, type Method } from '../../shared/path';
+import type { Proofed } from '../../shared/second-look';
 import type { TodayItem } from '../../shared/today';
 import { api, ApiError } from '../lib/api';
 import { whenNext } from '../lib/plain';
 import type { Work } from '../../shared/progress';
 import { Making, MakingAll } from './Making';
 import { MarkdownView } from './MarkdownView';
+import { AskAbout } from './AskAbout';
+import { Filed } from './Filed';
 import { CheckedBy } from './CheckedBy';
 import { LateChecks } from './LateChecks';
 import { RecallSession, type SessionResult } from './RecallSession';
 
 export type Piece = { lesson?: LessonDTO; game?: GameDTO; anatomy?: AnatomyDTO };
 type State = 'waiting' | 'making' | 'ready' | 'failed';
-type Built = { path?: PathDTO; piece?: Piece; items?: TodayItem[]; note?: string };
+type Built = { path?: PathDTO; piece?: Piece; items?: TodayItem[]; proofed?: Proofed; note?: string };
 
 const BUSY: Record<Method, string> = {
   text: 'Writing your lesson…',
@@ -39,16 +42,23 @@ function findOnce(path: PathDTO): Promise<PathDTO> {
 }
 
 async function make(path: PathDTO, method: Method): Promise<Built> {
-  if (method === 'recall') return { items: (await api.pathRecall(path.id)).items };
+  if (method === 'recall') return api.pathRecall(path.id);
   if (method === 'video') {
     const found = await findOnce(path);
     if (found.watched || !found.videos[0]) return { path: found };
-    try {
-      return await api.watchVideo(found.id, found.videos[0].videoId, found.videos[0].title);
-    } catch (err) {
-      // The videos are still worth having when nobody could watch one for the student.
-      return { path: found, note: said(err) };
+    // When the best one cannot be watched, the next may be. The one the student brought is never swapped for another.
+    let note = '';
+    for (const video of found.videos.slice(0, path.videoId ? 1 : 3)) {
+      try {
+        return await api.watchVideo(found.id, video.videoId, video.title);
+      } catch (err) {
+        note = said(err);
+        // Today's allowance is used up, or there is no key: another video changes nothing.
+        if (!(err instanceof ApiError) || err.status !== 502 || /used up|at once/.test(note)) break;
+      }
     }
+    // The videos are still worth having when nobody could watch one for the student.
+    return { path: found, note: `No video could be watched for its key moments. ${note}` };
   }
   const have = path.made[method];
   if (have) return { piece: await api.getLesson(have) };
@@ -209,11 +219,12 @@ export function PathLesson({ start, piece }: { start: PathDTO; piece: (found: Pi
               ) : m === 'recall' ? (
                 <>
                   <Questions items={done.items ?? []} />
-                  <CheckedBy checked={path.checked} />
+                  <CheckedBy checked={path.checked} proofed={done.proofed ?? path.proofed} />
                 </>
               ) : (
                 done.piece && piece(done.piece, keep)
               )}
+              {m === 'video' && path.watched && <AskAbout lessonId={path.id} />}
               {next && (
                 <button type="button" className="btn-ghost step-next" onClick={() => go(next)}>
                   Next: {METHOD_INFO[next].label.toLowerCase()}
@@ -224,13 +235,7 @@ export function PathLesson({ start, piece }: { start: PathDTO; piece: (found: Pi
         })}
       </div>
       {path.saved && (
-        <p className="lesson-from">
-          Saved in{' '}
-          <Link className="text-link" to={`/app/folders/${path.saved.folderId}`}>
-            {path.saved.folderName}
-          </Link>
-          {path.saved.related.length > 0 && `, joined to ${path.saved.related.slice(0, 3).join(', ')}`}.
-        </p>
+        <Filed saved={path.saved} learnedAt={path.createdAt} onMoved={(saved) => take({ ...latest.current, saved })} />
       )}
     </>
   );

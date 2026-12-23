@@ -2,12 +2,11 @@ import { and, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { repo } from '../db/repo';
 import { cards, lessons } from '../db/schema';
-import { AnatomySchema, checkAnatomy } from '../shared/anatomy';
-import { checkGame, GameSpecSchema } from '../shared/game';
 import { LessonSchema } from '../shared/learn';
 import { applyWhatFits, FixSchema, type Checked } from '../shared/second-look';
-import { readVariants, toVariants } from '../shared/today';
+import { readVariants } from '../shared/today';
 import { sha256Hex } from './crypto';
+import { fits } from './fact-check';
 import { sanitizeMarkdown } from './gemini';
 import { asNote, readBody, type LearnApp } from './learn-routes';
 import type { PathDeps } from './path-routes';
@@ -18,8 +17,6 @@ const FRESH_MS = 7 * 86_400_000;
 /** Long enough for everything about it to be saved. */
 const SETTLE_MS = 60_000;
 const Given = z.object({ fixes: z.array(z.unknown()).max(30), version: z.string().max(64).optional() });
-
-const AskedSchema = z.object({ front: z.string().trim().min(1), back: z.string().trim().min(1), points: z.array(z.string()) });
 
 /** The questions a guided lesson left behind, by the letters and digits of their ids. Their order changes with every answer. */
 async function askedBy(db: AppDatabase, userId: string, noteId?: string) {
@@ -33,9 +30,6 @@ async function askedBy(db: AppDatabase, userId: string, noteId?: string) {
 }
 type Asked = Awaited<ReturnType<typeof askedBy>>;
 const asked = (list: Asked) => ({ cards: Object.fromEntries(list.map(({ key, was }) => [key, was])) });
-/** A way of asking that no longer holds together would quietly disappear, so losing one counts as breaking it. */
-const askable = (next: ReturnType<typeof asked>) =>
-  Object.values(next.cards).every((card) => AskedSchema.safeParse(card).success && JSON.stringify(toVariants(card.variants)) === JSON.stringify(card.variants)) ? next : null;
 
 /** Claude, on the student's own PC, reads what was made and corrects it. Signed in with an import token. */
 export function registerSecondLookRoutes(app: LearnApp, { tokenOwner }: Pick<PathDeps, 'tokenOwner'>) {
@@ -98,7 +92,7 @@ export function registerSecondLookRoutes(app: LearnApp, { tokenOwner }: Pick<Pat
 
     if (was.path) {
       const before = asked(it.list);
-      const fixed = applyWhatFits(before, fixes, askable);
+      const fixed = applyWhatFits(before, fixes, fits.cards);
       for (const { key, id, picture } of it.list) {
         const now = fixed.body.cards[key];
         if (JSON.stringify(now) === JSON.stringify(before.cards[key])) continue;
@@ -117,21 +111,15 @@ export function registerSecondLookRoutes(app: LearnApp, { tokenOwner }: Pick<Pat
     let body: object;
     let count: number;
     if (was.lesson) {
-      const fixed = applyWhatFits(LessonSchema.parse(was.lesson), fixes, (b) => LessonSchema.safeParse(b).data ?? null);
+      const fixed = applyWhatFits(LessonSchema.parse(was.lesson), fixes, fits.lesson);
       body = { ...was.lesson, ...fixed.body, checked: checkedWith(fixed) };
       count = fixed.changes.length;
     } else if (was.anatomy) {
-      const fixed = applyWhatFits(was.anatomy.spec, fixes, (b) => {
-        const spec = AnatomySchema.safeParse(b);
-        return spec.success && checkAnatomy(spec.data).length === 0 ? spec.data : null;
-      });
+      const fixed = applyWhatFits(was.anatomy.spec, fixes, fits.anatomy);
       body = { ...was.anatomy, spec: fixed.body, checked: checkedWith(fixed) };
       count = fixed.changes.length;
     } else {
-      const fixed = applyWhatFits(was.game!.spec, fixes, (b) => {
-        const spec = GameSpecSchema.safeParse(b);
-        return spec.success && checkGame(spec.data).length === 0 ? spec.data : null;
-      });
+      const fixed = applyWhatFits(was.game!.spec, fixes, fits.game);
       body = { ...was.game, spec: fixed.body, checked: checkedWith(fixed) };
       count = fixed.changes.length;
     }

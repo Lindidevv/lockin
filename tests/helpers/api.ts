@@ -2,6 +2,10 @@ import { createApp } from '../../src/server/index';
 import type { Env } from '../../src/server/types';
 import { createTestD1 } from './mock-d1';
 
+/** The fact check that follows everything made, answered with nothing to correct. Undefined for any other request. */
+export const nothingToCorrect = (init?: RequestInit) =>
+  String(init?.body).includes('You check study material') ? Response.json({ candidates: [{ content: { parts: [{ text: '{"fixes":[]}' }] } }] }) : undefined;
+
 /** A running API with an in-memory database, and people who can sign up to it. */
 export function startApi(extra: Partial<Env> = {}) {
   const app = createApp();

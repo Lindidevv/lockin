@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Link, useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { DOMAINS, type DomainId } from '../../shared/brand';
+import { categoryOf } from '../../shared/naming';
 import type { TodayPlan } from '../../shared/today';
 import type { RadarSummary } from '../../shared/types';
 import { HomeBelow } from '../components/HomeBelow';
@@ -33,10 +34,11 @@ export function RadarHomePage() {
   const [radar, setRadar] = useState<RadarSummary | null>(null);
   const [today, setToday] = useState<TodayPlan | null>(null);
   const [loadError, setLoadError] = useState(false);
-  const [domainFilter, setDomainFilter] = useState<string>('all');
+  const [only, setOnly] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDomain, setNewDomain] = useState<DomainId>('cs');
+  const [newCategory, setNewCategory] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [creating, setCreating] = useState(false);
   const [launchingDecay, setLaunchingDecay] = useState(false);
@@ -173,6 +175,7 @@ export function RadarHomePage() {
       const res = await api.createFolder({
         name: newName.trim(),
         domain: newDomain,
+        category: newCategory.trim(),
         description: newDesc.trim(),
       });
       navigate(`/app/folders/${res.folder.id}`);
@@ -218,11 +221,12 @@ export function RadarHomePage() {
     );
   }
 
-  const visible = domainFilter === 'all' ? ranked : ranked.filter((f) => regionOf(f.domain) === domainFilter);
-  const regions = DOMAINS.map((d) => ({
-    ...d,
-    count: radar.folders.filter((f) => regionOf(f.domain) === d.id).length,
-  })).filter((d) => d.count > 0);
+  const categories = new Map<string, number>();
+  for (const f of radar.folders) categories.set(categoryOf(f), (categories.get(categoryOf(f)) ?? 0) + 1);
+  const visible = categories.has(only) ? ranked.filter((f) => categoryOf(f) === only) : ranked;
+  // The weakest topic decides which category comes first, so what needs work stays on top.
+  const groups = new Map<string, typeof ranked>();
+  for (const t of showAll ? visible : visible.slice(0, LIST_LIMIT)) groups.set(categoryOf(t), [...(groups.get(categoryOf(t)) ?? []), t]);
   const weakest = radar.decayingFolders.find((f) => memoryState(f) !== 'new');
   const unlimited = radar.quota.hasByokKey || radar.quota.plan === 'admin';
 
@@ -318,6 +322,12 @@ export function RadarHomePage() {
         {today && <TodayList plan={today} />}
         <div className="mind-topics-head">
           <h2 id="topics-title">Topics</h2>
+          <div className="mind-topics-tools">
+          {radar.folders.length > 1 && (
+            <Link to="/app/tidy" className="btn-ghost">
+              Tidy
+            </Link>
+          )}
           <button
             type="button"
             className="btn-ghost"
@@ -326,6 +336,7 @@ export function RadarHomePage() {
           >
             <Plus size={15} /> New topic
           </button>
+          </div>
         </div>
 
         {launchingDecay && <Making work="quiz" label="Writing your quiz." />}
@@ -359,6 +370,15 @@ export function RadarHomePage() {
               </select>
             </label>
             <label>
+              Category (optional)
+              <input type="text" maxLength={40} list="home-categories" value={newCategory} onChange={(e) => setNewCategory(e.target.value)} placeholder="Mathematics" />
+              <datalist id="home-categories">
+                {[...categories.keys()].map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </label>
+            <label>
               What is it for? (optional)
               <input
                 type="text"
@@ -389,20 +409,14 @@ export function RadarHomePage() {
           </div>
         )}
 
-        {regions.length > 1 && (
-          <div className="mind-regions" role="group" aria-label="Filter by region">
-            <button type="button" aria-pressed={domainFilter === 'all'} onClick={() => setDomainFilter('all')}>
+        {categories.size > 1 && (
+          <div className="mind-regions" role="group" aria-label="Filter by category">
+            <button type="button" aria-pressed={!categories.has(only)} onClick={() => setOnly('')}>
               All {radar.folders.length}
             </button>
-            {regions.map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                aria-pressed={domainFilter === d.id}
-                onClick={() => setDomainFilter(d.id)}
-              >
-                <i style={{ background: REGION_COLOR[d.id] }} />
-                {d.label} {d.count}
+            {[...categories].map(([name, count]) => (
+              <button key={name} type="button" aria-pressed={only === name} onClick={() => setOnly(name)}>
+                {name} {count}
               </button>
             ))}
           </div>
@@ -410,13 +424,14 @@ export function RadarHomePage() {
 
         {visible.length === 0 ? (
           <p className="mind-empty">
-            {radar.folders.length === 0
-              ? 'Add a topic, then give it notes, a lecture video or your own questions. You can also sync an Obsidian vault from Settings.'
-              : 'No topics in this region.'}
+            Add a topic, then give it notes, a lecture video or your own questions. You can also sync an Obsidian vault from Settings.
           </p>
         ) : (
+          [...groups].map(([name, topics]) => (
+          <section key={name} aria-label={name}>
+          {categories.size > 1 && <h3 className="mind-group">{name}</h3>}
           <ol className="mind-list" onPointerLeave={() => point(null)}>
-            {(showAll ? visible : visible.slice(0, LIST_LIMIT)).map((t) => (
+            {topics.map((t) => (
               <li key={t.id}>
                 <Link
                   to={`/app/folders/${t.id}`}
@@ -442,6 +457,8 @@ export function RadarHomePage() {
               </li>
             ))}
           </ol>
+          </section>
+          ))
         )}
         {!showAll && visible.length > LIST_LIMIT && (
           <button type="button" className="btn-ghost" onClick={() => setShowAll(true)}>

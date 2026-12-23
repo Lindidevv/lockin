@@ -134,7 +134,10 @@ export function readVariants(json: string): Variants {
   }
 }
 
-export type Format = 'teach' | 'choice' | 'order' | 'mistake' | 'picture';
+export const FORMATS = ['teach', 'choice', 'order', 'mistake', 'picture'] as const;
+export type Format = (typeof FORMATS)[number];
+/** The answer is on the screen and only has to be recognised. */
+export const isRecognised = (format?: Format) => format === 'choice' || format === 'order' || format === 'mistake';
 export interface TodayItem extends Variants {
   id: string;
   folderId: string;
